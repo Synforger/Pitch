@@ -280,31 +280,49 @@ set_anew() {
 
 # The shell has more ways to set the variable anew than a reader counts, so the folder the line spells is one more to
 # read in and never the only one: a relative name after such a `cd` is refused though the file there is clean.
-@test "outgoing cd: a cd to a variable the line sets tells no folder for a relative name (1 of 2)" {
+# variable_moves — the files and destinations the lines below are judged beside.
+variable_moves() {
     moved_files
     destinations 'host:build1 company' 'local:9999/pty/* block'
     printf 'curl -s -d x http://127.0.0.1:9999/pty/a/send\n' > "${H}/repos/tool/sub/type.sh"
     printf 'S=other\n' > "${H}/repos/tool/moves.sh"
+}
+
+@test "outgoing cd: a cd to a variable the line sets tells no folder for a relative name (1 of 4)" {
+    variable_moves
     bash_call 'S=none; cd "$S" || true; bash sub/type.sh'          # the folder before a cd that fails is still read
     denied "local:9999/pty/"
-    set_anew 'S=sub' 'S=$(echo sub)' 'S=sub; . ./moves.sh' 'D=.; S=sub; $D ./moves.sh' 'S=sub; eval ". ./moves.sh"'
+    set_anew 'S=sub' 'S=$(echo sub)'
 }
 
-@test "outgoing cd: a cd to a variable the line sets tells no folder for a relative name (2 of 2)" {
-    moved_files
-    destinations 'host:build1 company' 'local:9999/pty/* block'
+@test "outgoing cd: a cd to a variable the line sets tells no folder for a relative name (2 of 4)" {
+    variable_moves
+    set_anew 'S=sub; . ./moves.sh' 'D=.; S=sub; $D ./moves.sh' 'S=sub; eval ". ./moves.sh"'
+}
+
+@test "outgoing cd: a cd to a variable the line sets tells no folder for a relative name (3 of 4)" {
+    variable_moves
     set_anew 'S=sub; declare -n R=S; R=other' "S=sub; printf -v 'S' '%s' other" 'S=sub; R=S; printf -v "$R" other' \
-        'S=sub; R=S; declare "$R=other"' 'S=sub; f() { declare -g "$1=other"; }; f S' 'S=sub; S[0]=other' 'false && S=sub'
+        'S=sub; R=S; declare "$R=other"'
 }
 
-@test "outgoing cd: a name after a cd to a folder only known when the command runs is refused to a declared destination (1 of 2)" {
+@test "outgoing cd: a cd to a variable the line sets tells no folder for a relative name (4 of 4)" {
+    variable_moves
+    set_anew 'S=sub; f() { declare -g "$1=other"; }; f S' 'S=sub; S[0]=other' 'false && S=sub'
+}
+
+@test "outgoing cd: a name after a cd to a folder only known when the command runs is refused to a declared destination (1 of 3)" {
     moved_files
-    not_told "only known when the command runs" 'cd "$X" && scp c.txt build1:/d/' 'cd $(pwd) && rsync c.txt build1:/d/' \
-        'cd - && scp c.txt build1:/d/' 'popd && scp c.txt build1:/d/' 'cd sub && cd "$X" && scp c.txt build1:/d/' \
+    not_told "only known when the command runs" 'cd "$X" && scp c.txt build1:/d/' 'cd $(pwd) && rsync c.txt build1:/d/'
+}
+
+@test "outgoing cd: a name after a cd to a folder only known when the command runs is refused to a declared destination (2 of 3)" {
+    moved_files
+    not_told "only known when the command runs" 'cd - && scp c.txt build1:/d/' 'popd && scp c.txt build1:/d/' 'cd sub && cd "$X" && scp c.txt build1:/d/' \
         'cd "$X" && ssh build1 cat < c.txt'
 }
 
-@test "outgoing cd: a name after a cd to a folder only known when the command runs is refused to a declared destination (2 of 2)" {
+@test "outgoing cd: a name after a cd to a folder only known when the command runs is refused to a declared destination (3 of 3)" {
     moved_files
     bash_call 'cd "$X" && curl -T c.txt https://api.example.com/x'
     denied "only known when the command runs"
@@ -835,18 +853,25 @@ handing() { ordered "$1" "$(jq -n --arg f "$3" "$2")"; }
 stops_the_copy() { handing "$@"; denied "private area" || { echo "not stopped: $1 $2 :: ${output}"; return 1; }; }
 takes() { handing "$@"; passed || { echo "stopped: $1 $2 :: ${output}"; return 1; }; }
 
-@test "outgoing files: a file attached to a draft the operator sends is read against the documents" {
+# attached_read <tool>
+attached_read() {
     company_places
-    local tool given
-    for tool in "${MAIL}" "${CHAT}"; do
-        for given in '{body: "see attached", attachments: [$f]}' \
-            '{body: "see attached", attachments: [{filename: "n.txt", path: $f}]}'; do
-            stops_the_copy "${tool}" "${given}" "${OTHER}"
-            stops_the_copy "${tool}" "${given}" other.txt
-            takes "${tool}" "${given}" "${OWN}"
-        done
-        takes "${tool}" '{body: $f}' "${CLIENT_TEXT}"      # the words of the draft are on the screen
+    local tool="$1" given
+    for given in '{body: "see attached", attachments: [$f]}' \
+        '{body: "see attached", attachments: [{filename: "n.txt", path: $f}]}'; do
+        stops_the_copy "${tool}" "${given}" "${OTHER}"
+        stops_the_copy "${tool}" "${given}" other.txt
+        takes "${tool}" "${given}" "${OWN}"
     done
+    takes "${tool}" '{body: $f}' "${CLIENT_TEXT}"      # the words of the draft are on the screen
+}
+
+@test "outgoing files: a file attached to a draft the operator sends is read against the documents (1 of 2)" {
+    attached_read "${MAIL}"
+}
+
+@test "outgoing files: a file attached to a draft the operator sends is read against the documents (2 of 2)" {
+    attached_read "${CHAT}"
 }
 
 # any_name <tool> — a file of the client's under an argument no list names does not go through this tool; the company's does.

@@ -131,14 +131,30 @@ says_tabs() { [[ "${output}" == *'the client alone writes a ticket'* ]]; }
     done
 }
 
-@test "tickets: peers.py is asked about the calling session itself, and options that print no folder or role for the session they name, pass" {
+# peers_asked <turn> <turns>
+peers_asked() {
     local other=11111111-1111-4111-8111-111111111111
-    for line in "--place-for s1" "--place-for s1 --typed-in s1 --folder ${H}" "--places --session s1" \
+    local asked i line
+    asked=("--place-for s1" "--place-for s1 --typed-in s1 --folder ${H}" "--places --session s1" \
                 "--to ${other} --covers-place ${H}/tickets" "--to-place ${H}/tickets --text ${H}/m.txt --typed-in ${other}" \
-                "--to ${other} --text ${H}/m.txt"; do
+                "--to ${other} --text ${H}/m.txt")
+    for ((i = $1; i < ${#asked[@]}; i += $2)); do
+        line="${asked[i]}"
         bash_call "python3 ${PEERS} ${line}"
         passed || { echo "refused: ${line}"; return 1; }
     done
+}
+
+@test "tickets: peers.py is asked about the calling session itself, and options that print no folder or role for the session they name, pass (1 of 3)" {
+    peers_asked 0 3
+}
+
+@test "tickets: peers.py is asked about the calling session itself, and options that print no folder or role for the session they name, pass (2 of 3)" {
+    peers_asked 1 3
+}
+
+@test "tickets: peers.py is asked about the calling session itself, and options that print no folder or role for the session they name, pass (3 of 3)" {
+    peers_asked 2 3
 }
 
 @test "tickets: peers.py is not run by an agent with --from-folder, which keeps a message as words of its sender's area" {

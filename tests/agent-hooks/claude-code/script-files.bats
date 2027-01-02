@@ -812,9 +812,10 @@ EOF"
 }
 
 # Every opening of the standard library that runs what it is handed: code, a file, or a module it names.
-@test "script files: what a record holds, handed to any opening that runs it, is refused" {
-    local body wrong=0 text='path.read_text()'
-    for body in "import cProfile; cProfile.Profile().run(${text})" "import cProfile; cProfile.Profile().runctx(${text}, {}, {})" \
+# openings_refused <turn> <turns> — every <turns>th of the openings, from the <turn>th.
+openings_refused() {
+    local body wrong=0 text='path.read_text()' openings i
+    openings=("import cProfile; cProfile.Profile().run(${text})" "import cProfile; cProfile.Profile().runctx(${text}, {}, {})" \
                 "import profile; profile.Profile().run(${text})" "import cProfile; cProfile.runctx(${text}, {}, {})" \
                 "import pdb; pdb.Pdb().run(${text})" "import pdb; pdb.Pdb().runeval(${text})" "import pdb; pdb.runcall(print, ${text})" \
                 "import bdb; bdb.Bdb().run(${text})" "import bdb; bdb.Bdb().runctx(${text}, {}, {})" \
@@ -846,11 +847,25 @@ EOF"
                 "import _pickle; _pickle.loads(path.read_bytes())" "import profile; profile.runctx(${text}, {}, {})" \
                 "import bdb; bdb.Bdb().runcall(print, ${text})" "import trace; trace.Trace().runctx(${text}, {}, {})" \
                 "import doctest; doctest.run_docstring_examples(${text}, {})" "import types; types.CodeType(${text})" \
-                "import logging.config; logging.config.listen(${text})"; do
+                "import logging.config; logging.config.listen(${text})")
+    for ((i = $1; i < ${#openings[@]}; i += $2)); do
+        body="${openings[i]}"
         reading_records "${body}"
         denied || { echo "not refused: ${body}"; wrong=1; }
     done
     return "${wrong}"
+}
+
+@test "script files: what a record holds, handed to any opening that runs it, is refused (1 of 3)" {
+    openings_refused 0 3
+}
+
+@test "script files: what a record holds, handed to any opening that runs it, is refused (2 of 3)" {
+    openings_refused 1 3
+}
+
+@test "script files: what a record holds, handed to any opening that runs it, is refused (3 of 3)" {
+    openings_refused 2 3
 }
 
 # A read of something the code did not open may answer with anything, a list to put the path into among it.

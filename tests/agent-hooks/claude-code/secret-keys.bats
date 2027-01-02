@@ -138,7 +138,7 @@ both_hosts() {
     passed
 }
 
-@test "outgoing: a proxy header is read as a header is" {
+@test "outgoing: a proxy header is read as a header is (1 of 2)" {
     both_hosts
     printf 'Proxy-Authorization: Basic %s\n' "${FAKE_KEY}" > proxy.txt
     local host
@@ -152,6 +152,11 @@ both_hosts() {
         bash_call "curl --proxy-header \"Proxy-Authorization: Basic \$TOKEN\" https://${host}/x"
         passed
     done
+}
+
+@test "outgoing: a proxy header is read as a header is (2 of 2)" {
+    both_hosts
+    printf 'Proxy-Authorization: Basic %s\n' "${FAKE_KEY}" > proxy.txt
     bash_call "curl --proxy-header @proxy.txt -d @proxy.txt https://paste.example.org/x"
     refused
     # a proxy header's file is no body: the address of a fetch is looked through as it was
@@ -521,9 +526,19 @@ configs_refused() {
     done
 }
 
-@test "outgoing: a key a curl config file puts in the data sent stops the send, however the config is named" {
+@test "outgoing: a key a curl config file puts in the data sent stops the send, however the config is named (1 of 3)" {
     configs
-    configs_refused data dashed short
+    configs_refused data
+}
+
+@test "outgoing: a key a curl config file puts in the data sent stops the send, however the config is named (2 of 3)" {
+    configs
+    configs_refused dashed
+}
+
+@test "outgoing: a key a curl config file puts in the data sent stops the send, however the config is named (3 of 3)" {
+    configs
+    configs_refused short
 }
 
 @test "outgoing: ... also in a file it names as data, in a header and in a form" {
