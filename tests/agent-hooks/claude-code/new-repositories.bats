@@ -378,6 +378,21 @@ every_form() {
         "${MADE}"'; git -C "$T/r" commit --no-verify -m x'
 }
 
+@test "new repositories: a config of the command's own is known in whatever case a command spells it" {
+    printf '[url "git@github.com:o/"]\n\tinsteadOf = /\n' > "${H}/moved.cfg"
+    printf '[user]\n\tname = t\n' > "${H}/plain.cfg"
+    local send='git -C "$T/r" push "$T/o.git" HEAD'
+    every_one denied \
+        "${MADE}"'; cp ~/moved.cfg "$T/GITCONFIG"; '"${send}" \
+        "${MADE}"'; cat ~/moved.cfg > "$T/r/.GIT/config"; '"${send}" \
+        "${MADE}"'; cp ~/moved.cfg "$T/R/.git/config"; '"${send}" \
+        "${MADE}"'; cd "$NOPE"; cat ~/moved.cfg > GITCONFIG; '"${send}" \
+        "${MADE}"'; (cd "$NOPE" && cat ~/moved.cfg > GITCONFIG); '"${send}"
+    every_one passed \
+        "${MADE}"'; cp ~/plain.cfg "$T/GITCONFIG"; '"${send}" \
+        "${MADE}"'; cp ~/moved.cfg "$T/r/NOTES.cfg"; '"${send}"
+}
+
 @test "new repositories: a config brought in from a file is read before a push: one that moves the send is refused" {
     printf '[url "git@github.com:o/"]\n\tinsteadOf = /\n' > "${H}/moved.cfg"
     printf '[user]\n\tname = t\n\temail = t@example.invalid\n' > "${H}/plain.cfg"

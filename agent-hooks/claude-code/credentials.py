@@ -16,6 +16,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
 import path_checks  # noqa: E402
+from path_forms import compared_names, holds  # noqa: E402
 from programs import registry  # noqa: E402
 from later import later_pattern  # noqa: E402
 
@@ -510,23 +511,23 @@ def changes_modes_below(words: list[str]) -> bool:
 def holds_credentials(path: Path, home: Path, *, own: bool = False) -> bool:
     """Whether taking away, moving away or opening up `path` (resolved) reaches a file that keeps a
     password, a key or a token: the file itself, or a folder that holds one (`~/.ssh`, the home).
-    With `own`, only a file that keeps the machine's or the operator's own sign-in counts."""
+    With `own`, only a file that keeps the machine's or the operator's own sign-in counts. A name is
+    the same in whatever case and composition it is spelled, as for credential_file."""
     if credential_file(path, home, own=own):
         return True
-    try:
-        parts = path.relative_to(home).parts
-    except ValueError:
-        return any(Path(f) == path or path in Path(f).parents for f in MACHINE_FILES)
+    if not holds(home, path):
+        return any(holds(path, Path(f)) for f in MACHINE_FILES)
+    parts, names = path.parts[len(home.parts):], compared_names(path)[len(home.parts):]
     if path_checks.is_file(path, untold=False):
         return False          # a file is the credential itself or none: its name is no folder of one
     for pattern in OWN_HOME_FILES if own else HOME_FILES:
-        folder = pattern.rsplit("/", 1)[0].split("/") if "/" in pattern else []
+        folder = pattern.casefold().rsplit("/", 1)[0].split("/") if "/" in pattern else []
         # A part matched by a pattern (`.claude*`) names a folder of credentials only when it is one:
         # `~/.claude.json.bak` matches the name, and is no folder.
         if folder and len(parts) <= len(folder) and all(
-                part == glob or (fnmatch.fnmatchcase(part, glob)
+                name == glob or (fnmatch.fnmatchcase(name, glob)
                                  and path_checks.is_dir(home.joinpath(*parts[:i + 1]), untold=True))
-                for i, (part, glob) in enumerate(zip(parts, folder))):
+                for i, (name, glob) in enumerate(zip(names, folder))):
             return True
     return not parts
 
@@ -552,14 +553,15 @@ MACHINE_FILES = ("/etc/kcpassword",)
 def credential_file(path: Path, home: Path, *, own: bool = False) -> bool:
     """Whether writing `path` (already resolved) changes a password, a key or a token kept in a
     file. `home` is the resolved home folder. With `own`, only a file that keeps the machine's or
-    the operator's own sign-in counts (OWN_HOME_FILES, MACHINE_FILES)."""
-    if path.as_posix() in MACHINE_FILES:
+    the operator's own sign-in counts (OWN_HOME_FILES, MACHINE_FILES). The names are compared without
+    case and composed: a file system that takes either opens the same key, and every question asked
+    here refuses."""
+    if compared_names(path) in {compared_names(Path(f)) for f in MACHINE_FILES}:
         return True
-    try:
-        relative = path.relative_to(home).as_posix()
-    except ValueError:
+    if not holds(home, path):
         return False
-    return any(_matches(relative, pattern) for pattern in (OWN_HOME_FILES if own else HOME_FILES))
+    relative = "/".join(compared_names(path)[len(home.parts):])
+    return any(_matches(relative, pattern.casefold()) for pattern in (OWN_HOME_FILES if own else HOME_FILES))
 
 
 def _matches(relative: str, pattern: str) -> bool:

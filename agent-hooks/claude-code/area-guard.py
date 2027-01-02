@@ -194,7 +194,7 @@ import refusal_hints  # noqa: E402
 import remote_runs  # noqa: E402
 import line_links  # noqa: E402
 import relative_links  # noqa: E402
-from path_forms import holds, holds_as_written, holds_below, line_holds, remembering, resolved, told  # noqa: E402
+from path_forms import compared_names, holds, holds_as_written, holds_below, line_holds, remembering, resolved, told  # noqa: E402
 import boundary_keys  # noqa: E402
 import carried_text  # noqa: E402
 import container_commands  # noqa: E402
@@ -5156,9 +5156,11 @@ def deployed_clones(home: str) -> tuple[Path, ...]:
 
 
 def in_guard_clone(path: Path) -> bool:
-    """Whether a path is a deployed clone of the guard, or lies inside one."""
+    """Whether a path is a deployed clone of the guard, or lies inside one, in whatever case and composition either
+    is spelled (path_forms.holds): a question whose yes refuses. What lets a file pass as the guard's own
+    (deployed_file, guard_source) is asked letter for letter."""
     path = real(path)
-    return any(clone == path or clone in path.parents for clone in deployed_clones(str(Path.home())))
+    return any(holds(clone, path) for clone in deployed_clones(str(Path.home())))
 
 
 @functools.lru_cache(maxsize=None)
@@ -5367,7 +5369,7 @@ def kept(path: Path, transcript: str | None, marks: set[str] | None = None) -> t
     if transcript and same_file(path, real(transcript)):
         return "the session's transcript", TRANSCRIPT_WHY
     for home in {Path.home(), real(Path.home())}:
-        if home in path.parents and TRANSCRIPT.fullmatch(path.relative_to(home).as_posix()):
+        if holds_below(home, path) and TRANSCRIPT.fullmatch("/".join(path.parts[len(home.parts):])):
             return "a session's transcript", TRANSCRIPT_WHY
     if (table := guard_places.tab_bindings()) is not None and same_file(path, real(table)):
         return "the table of the tabs' conversations", TRANSCRIPT_WHY
@@ -5568,19 +5570,19 @@ def holds_transcripts(path: Path, reach: str) -> bool:
     if records.in_copies(path, homes) or (reach == ABOVE_HOME and records.holds_copies(path, homes)):
         return True
     for home in homes:
-        if path == home or path in home.parents:
+        if holds(path, home):
             if reach == ABOVE_HOME:
                 return True
             continue
-        if home not in path.parents:
+        if not holds_below(home, path):
             continue
-        parts = path.relative_to(home).parts
-        if not parts[0].startswith(".claude"):
+        parts, names = path.parts[len(home.parts):], compared_names(path)[len(home.parts):]
+        if not names[0].startswith(".claude"):
             continue
         if len(parts) == 1:
             if reach != RECORDS and not path_checks.is_file(path, untold=False):
                 return True
-        elif parts[1] == "projects" and parts[3:4] != ("memory",) \
+        elif names[1] == "projects" and parts[3:4] != ("memory",) \
                 and (len(parts) == 2 or not path_checks.is_file(path, untold=False)):
             return True
     return False
@@ -7302,10 +7304,12 @@ def code_sends(command: str, cwd: str) -> tuple[list[tuple[Path, list[str], str]
     return found, unread
 
 
-def clone_of_worktree(place: Path, clones: tuple[Path, ...] | None = None) -> Path | None:
+def clone_of_worktree(place: Path, clones: tuple[Path, ...] | None = None, *,
+                      as_written: bool = False) -> Path | None:
     """The deployed clone of the guard (or of `clones`) a folder lies in a worktree of, or None: the `.git` file
     at the top of the worktree leads into the clone's `.git/worktrees` (a worktree shares the clone's refs and
-    settings)."""
+    settings). The two are compared in whatever case either is spelled, `as_written` letter for letter: for a yes
+    that does not refuse."""
     clones = deployed_clones(str(Path.home())) if clones is None else clones
     for folder in (place, *place.parents):
         marker = folder / ".git"
@@ -7319,7 +7323,8 @@ def clone_of_worktree(place: Path, clones: tuple[Path, ...] | None = None) -> Pa
             if not text.startswith("gitdir:"):
                 return None
             gitdir = real(text.partition(":")[2].strip(), str(folder))
-            return next((clone for clone in clones if real(clone / ".git" / "worktrees") in gitdir.parents), None)
+            below = holds_as_written if as_written else holds_below
+            return next((clone for clone in clones if below(real(clone / ".git" / "worktrees"), gitdir)), None)
     return None
 
 
@@ -7327,10 +7332,10 @@ def clone_of_worktree(place: Path, clones: tuple[Path, ...] | None = None) -> Pa
 def guard_source(path: Path) -> bool:
     """Whether a file lies in a deployed clone of the guard, or in a worktree git lists of one: the `.git` file at
     the top of the worktree leads to an entry of the clone that leads back to it."""
-    if in_guard_clone(path):
-        return True
     path = real(path)
-    if clone_of_worktree(path.parent) is None:
+    if any(holds_as_written(clone, path) for clone in deployed_clones(str(Path.home()))):
+        return True
+    if clone_of_worktree(path.parent, as_written=True) is None:
         return False
     marker = next(folder / ".git" for folder in path.parents if (folder / ".git").is_file())
     gitdir = real(marker.read_text(errors="replace").partition(":")[2].strip(), str(marker.parent))
@@ -7349,10 +7354,10 @@ def named_outside_clone(name: str, folders: Sequence[Path]) -> bool:
 
 
 def named_in_clone(name: str, folders: Sequence[Path]) -> bool:
-    """Whether the folder a git call names, spelled out, lies in a deployed clone of the guard from any folder the
-    call may run in."""
-    return not (UNKNOWN.search(name) or GLOB.search(name)) \
-        and any(in_guard_clone(real(os.path.expanduser(name), str(folder))) for folder in folders)
+    """Whether the folder a git call names lies in a deployed clone of the guard from any folder the call may run
+    in, read as a written path is: a substitution that only prints a word is that word, and a part not told is
+    taken as a name, so the folders spelled ahead of it still count."""
+    return any(in_guard_clone(real(os.path.expanduser(as_printed(name)), str(folder))) for folder in folders)
 
 
 def clone_git_refusal(command: str, cwd: str) -> str | None:
@@ -7565,7 +7570,9 @@ code_writes.python.standard_imports_hold = standard_imports_hold
 def arrives_on(candidate: Path, arrival: Arrival) -> bool:
     """Whether what `arrival` puts in place may be `candidate`, a file Python would run."""
     spots = (candidate, *candidate.parents) if arrival.whole_tree else (candidate,)
-    return any(spot == arrival.place or spot.match(str(arrival.place)) for spot in spots)
+    place = str(arrival.place)
+    return any(compared_names(spot) == compared_names(Path(place))
+               or Path(str(spot).casefold()).match(place.casefold()) for spot in spots)
 
 
 def unread_and_written(place: object) -> str:
@@ -7596,25 +7603,28 @@ def unread_python_refusal(command: str, cwd: str) -> str | None:
                     sealed.update(map(real, found.sealed))
     if not candidates and not sealed:
         return None
+    # a file written in another case is the file Python reads where one stands: compared as the disk would take them
+    named = set(map(compared_names, candidates))
     written, _, orders = named_with_folders(command, cwd)
     certain: set[Path] | None = None
     for path in map(real, written):
-        if any(path == folder or folder in path.parents for folder in sealed):
+        if any(holds(folder, path) for folder in sealed):
             return unread_and_written(path)
-        if path in candidates:
+        if compared_names(path) in named:
             return (f"python would run a file the same command writes ({path}): write the file in one command "
                     f"and run it in the next, so what runs can be read")
         # A package's folder put in place brings its `__init__.py`; `*.pth` stands for every such file of the folder.
         # A folder that code only hands to a command it runs (`subprocess.run(["flake8", "scripts"])`) is not put in
         # place by it as far as the table says: the command may write there, which is not a write of the line.
-        if path / "__init__.py" in candidates or (path.suffix == ".pth" and path.parent / "*.pth" in candidates):
+        if compared_names(path / "__init__.py") in named \
+                or (path.suffix.lower() == ".pth" and compared_names(path.parent / "*.pth") in named):
             if certain is None:
                 certain = set(map(real, named_with_folders(command, cwd, operands=False)[0]))
             if path in certain:
                 return (f"python would run a file the same command writes ({path}): write the file in one command "
                         f"and run it in the next, so what runs can be read")
     for arrival in (each for order in orders for each in order.arrivals):
-        if any(folder in Path(arrival.place).parents or arrives_on(folder, arrival) for folder in sealed):
+        if any(holds_below(folder, Path(arrival.place)) or arrives_on(folder, arrival) for folder in sealed):
             return unread_and_written(arrival.place)
         if any(arrives_on(candidate, arrival) for candidate in candidates):
             return (f"python would run a file the same command may put in place ({arrival.place}): put the files in "
@@ -7636,8 +7646,7 @@ def public_ref_refusal(command: str, cwd: str) -> str | None:
     roots = functools.cache(lambda: tuple(map(real, corpus_module().public_roots(guard_places.setting("background.txt")))))
 
     def read_from(folder: Path) -> bool:
-        return any(root == folder or root in folder.parents for root in roots()) \
-            or bool(clone_of_worktree(folder, roots()))
+        return any(holds(root, folder) for root in roots()) or bool(clone_of_worktree(folder, roots()))
 
     def changed(folder: Path, sub: str, rest: tuple[str, ...], settings: tuple[str, ...]) -> str | None:
         if not read_from(folder):
@@ -7680,7 +7689,7 @@ def public_ref_file_refusal(args: dict, cwd: str) -> str | None:
     if (repo := holder_of_refs(target)) is None:
         return None
     roots = map(real, corpus_module().public_roots(guard_places.setting("background.txt")))
-    if not any(root == repo or root in repo.parents for root in roots):
+    if not any(holds(root, repo) for root in roots):
         return None
     return f"{target.name} in a repository the table of public text is read from"
 
@@ -8591,7 +8600,8 @@ def _send_places(command: str, cwd: str, depth: int, given: tuple[tuple[str, str
             if sub and not place:
                 # a clone checks out into a work tree it is told, and writes the config of a common dir it is given
                 told = ("a work tree or common dir",) if sub == "clone" and (work_tree or common_dirs) else ()
-                git_calls.append(((repo, *git_dirs), sub, tuple(rest), (*settings, *sorted(under), *told)))
+                git_calls.append(((repo, *git_dirs, *common_dirs), sub, tuple(rest),
+                                  (*settings, *sorted(under), *told)))
                 new.add_call((repo, *git_dirs), settings, sub, rest)
             elif sub:
                 new.add_outside(f"git {sub} in a folder only known as it runs ({place})")
@@ -11367,9 +11377,9 @@ def settings_reach(target: Path, repository: Path) -> bool:
         return True
     common = common_git_folder(repository)
     if common is not None:
-        return common in target.parents
-    owner = Path(*target.parts[:target.parts.index(".git")])     # a repository that is not there yet
-    return repository == owner or owner in repository.parents
+        return holds_below(common, target)
+    owner = Path(*target.parts[:compared_names(target).index(".git")])     # a repository that is not there yet
+    return holds(owner, repository)
 
 
 def written_settings_sent(command: str, cwd: str) -> str | None:

@@ -14,6 +14,8 @@ from collections import namedtuple
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
+from path_forms import compared_names, holds_below
+
 #: Programs that put the files they name where their last operand says.
 COPIERS = frozenset({"cp", "mv", "ln", "install", "rsync"})
 #: Their options whose value is the next word, which is no file they copy.
@@ -71,7 +73,7 @@ class Configs:
         for word in args:
             valued = VALUED_WORD.fullmatch(word)
             path = self._resolve(valued.group(1) if valued else word, folder)
-            if path in self._files and program not in NO_BRINGING:
+            if self._own(path) and program not in NO_BRINGING:
                 return f"`{program}` names {word}, a git config of the command's own"
             if filled and self._holds_one(path):
                 return f"`{program}` fills {word}, which holds a git config of the command's own"
@@ -83,7 +85,7 @@ class Configs:
         written = self._resolve(target, folder)
         # a relative name written from a folder only known as the line runs may be any config of that name
         adrift = SUBSTITUTED.search(folder) is not None or "$" in folder
-        if written not in self._files and not (adrift and target in {file.name for file in self._files}):
+        if not self._own(written) and not (adrift and target.casefold() in {file.name.casefold() for file in self._files}):
             return None
         if carried_by(output) is None:
             return None
@@ -98,7 +100,11 @@ class Configs:
         return None
 
     def _holds_one(self, folder: Path) -> bool:
-        return any(folder in file.parents for file in self._files)
+        return any(holds_below(folder, file) for file in self._files)
+
+    def _own(self, path: Path) -> bool:
+        """Whether the path is one of the command's own configs, in whatever case and composition it is spelled."""
+        return compared_names(path) in map(compared_names, self._files)
 
     def _unsafe(self, source: Path) -> str | None:
         """Why the file at `source` may move a send that reads it as config, or None."""
@@ -126,7 +132,7 @@ class Configs:
                 operands.append(word)
         if program != "rsync" and any(word.startswith(("-t", "--target-directory")) for word in args):
             paths = [self._resolve(word.rpartition("=")[2], folder) for word in [*operands, *args]]
-            if any(path in self._files or self._holds_one(path) for path in paths):
+            if any(self._own(path) or self._holds_one(path) for path in paths):
                 return f"`{program} -t` fills a folder that holds a git config of the command's own"
             return None
         if len(operands) == 1 and program == "ln":
@@ -136,10 +142,10 @@ class Configs:
         *sources, destination = operands
         into = self._resolve(destination, folder)
         for file in self._files:
-            if into == file:
+            if compared_names(into) == compared_names(file):
                 landing = [(source, self._resolve(source, folder)) for source in sources]
-            elif into in file.parents and file.relative_to(into).parts[0] not in excluded:
-                below = file.relative_to(into)
+            elif holds_below(into, file) and file.parts[len(into.parts)] not in excluded:
+                below = Path(*file.parts[len(into.parts):])
                 landing = [(source, path) for source in sources for path in self._landing(source, below, folder)]
             else:
                 continue
