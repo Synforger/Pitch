@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import contextlib
 import functools
+import os
 from collections.abc import Callable, Iterator
 from typing import TypeVar
 
@@ -39,6 +40,28 @@ class Line:
         from calls import substituted_scripts
         return line_writes.of(substituted_scripts.with_scripts_piped(with_inner_first(self.command)), self.here,
                               shells=line_writes.SHELL_DEPTH)
+
+    @functools.cached_property
+    def python_puts(self) -> tuple[tuple, ...]:
+        """(the folder it runs in, what it puts into files) of each Python code the line holds that writes one
+        (code_writes.python_texts.Puts); a file of code the line runs is not read so, its strings being of all its
+        functions, most of which the run never reaches. A file the code reads is what the disk holds there, or, where it holds
+        nothing, what the shell of the line writes there."""
+        if not self.writes.codes:
+            return ()
+        from calls import texts
+        from code_writes import python_texts    # a line that starts no Python loads none of it
+
+        def held(name: str, here: str) -> str | None:
+            if "\0" in name:
+                return None
+            path = texts.resolved(name, here)
+            found = texts.disk_text(path)
+            return found if found is not None else "\n".join(self.writes.texts.get(os.path.realpath(path), ())) or None
+
+        found = [(code.here, python_texts.puts(code.text, code.words, functools.partial(held, here=code.here)))
+                 for code in self.writes.codes if code.of_the_line and python_texts.may_write(code.text)]
+        return tuple((here, puts) for here, puts in found if puts is not None)
 
     @functools.cached_property
     def scripts(self) -> tuple[str, ...]:

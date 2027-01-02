@@ -41,8 +41,13 @@ ASSIGNED = re.compile(rf"(?<![\w-])({NAMES}|{_BUILT_NAME})[+:]?=")
 
 # The commands that make a variable of the name they are given (or export one, `export NAME`), then the name as a word
 # of its own. The lazy gap lets options and other words stand between them, but no break of the line (`;` `&` `|`).
-_MAKERS = r"export|declare|typeset|local|read|mapfile|readarray|getopts|for|select|printf\s+(?:\S+\s+)*?-v"
-NAMED = re.compile(rf"(?<![\w.-])({_MAKERS})\s+(?:[^;&|\n()]*?\s)?['\"]?({NAMES})['\"]?(?![\w=+:-])")
+_MAKERS = r"export|declare|typeset|local|read|mapfile|readarray|getopts|for|select"
+_THEN_NAME = rf"\s+(?:[^;&|\n()]*?\s)?['\"]?({NAMES})['\"]?(?![\w=+:-])"
+NAMED = re.compile(rf"(?<![\w.-])({_MAKERS}|printf\s+(?:\S+\s+)*?-v){_THEN_NAME}")
+# `printf` reads on over the lines to a `-v`, from each `printf` of a text: where no `-v` of the text has a name behind
+# it, that form matches nowhere, and the makers without it find what NAMED finds.
+_NAMED_BUT_PRINTF = re.compile(rf"(?<![\w.-])({_MAKERS}){_THEN_NAME}")
+_PRINTF_ENDS = re.compile(rf"\s-v{_THEN_NAME}")
 # `declare -p NAME` and `declare -f NAME` print what is there and make nothing.
 _PRINTS = re.compile(r"\s-[A-Za-z]*[pfF]")
 
@@ -72,10 +77,15 @@ SPELLED_SEND = later_pattern(rf"(?<![\w-])(?:{NAMES}|{_BUILT_NAME})[+:]?=\S*(?:\
                           rf"(?:(?:env|nohup|command|sudo|time)\s+)*{_SEND_AFTER}")
 
 
+def _named(text: str) -> re.Pattern:
+    """NAMED, or what finds the same in `text` without looking on from each of its `printf`."""
+    return NAMED if _PRINTF_ENDS.search(text) else _NAMED_BUT_PRINTF
+
+
 def spells_one(command: str) -> bool:
     """Whether the line of a command spells a setting of one of the names anywhere: the cheap test before its commands
     are read one by one (a name the shell cuts out of its quotes is read there, not here)."""
-    return bool(ASSIGNED.search(command) or NAMED.search(command) or LANG_ENV.search(command))
+    return bool(ASSIGNED.search(command) or _named(command).search(command) or LANG_ENV.search(command))
 
 
 def set_in(text: str) -> list[str]:
@@ -84,7 +94,7 @@ def set_in(text: str) -> list[str]:
     exports one (NAMED)."""
     names = [found.group(1) for found in ASSIGNED.finditer(text)]
     names += [found.group(1) for found in LANG_ENV.finditer(text)]
-    for found in NAMED.finditer(text):
+    for found in _named(text).finditer(text):
         if found.group(1) in ("declare", "typeset") and _PRINTS.search(found.group(0)):
             continue
         names.append(found.group(2))

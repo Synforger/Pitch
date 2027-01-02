@@ -11,6 +11,7 @@ word after it, a config key) counts as reaching outside.
 from __future__ import annotations
 
 import bisect
+import functools
 import os
 import re
 import sys
@@ -348,7 +349,8 @@ class NewRepositories:
         return operands
 
 
-def _names_set_again(shell_code: str, text_taken_in: str) -> tuple[set[str], set[str]]:
+@functools.lru_cache(maxsize=256)
+def _names_set_again(shell_code: str, text_taken_in: str) -> tuple[frozenset[str], frozenset[str]]:
     """The plain names `shell_code` or `text_taken_in` sets again, and those `shell_code` unsets. Each text is read in
     one pass, however many names are asked about: a long line holds many of both."""
     set_again = set(ADDED_TO.findall(shell_code)) | set(ASSIGNED.findall(text_taken_in))
@@ -366,7 +368,7 @@ def _names_set_again(shell_code: str, text_taken_in: str) -> tuple[set[str], set
                 end = bisect.bisect_left(closed, opened[before - 1])
                 if end == len(closed) or closed[end] >= found.start():
                     set_again.add(found[1])
-    return set_again, unset
+    return frozenset(set_again), frozenset(unset)
 
 
 def _searched_set_again(name: str, shell_code: str, text_taken_in: str) -> bool:
