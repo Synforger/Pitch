@@ -77,12 +77,13 @@ def changes_the_hook(name: str, reads: frozenset[str]) -> bool:
     return name in reads or bool(GIVEN_VARIABLE.fullmatch(name) or HOOK_VARIABLE.fullmatch(name))
 
 
-def values_set(command: str, names: frozenset[str]) -> Iterator[str]:
-    """The value each assignment of one of `names` on a command line gives, anywhere `gives_variables` looks."""
-    for step in steps(command):
-        name, _, value = step.word.partition("=")
-        if step.kind == "set" and name in names and value:
-            yield value
+@functools.lru_cache(maxsize=None)
+def values_set(command: str, names: frozenset[str]) -> tuple[str, ...]:
+    """The value each assignment of one of `names` on a command line gives, anywhere `gives_variables` looks.
+    Read once a call of the hook for each line: every reading of the line's names asks again."""
+    return tuple(value for name, equals, value in
+                 (step.word.partition("=") for step in steps(command) if step.kind == "set")
+                 if name in names and value)
 
 
 @functools.lru_cache(maxsize=None)

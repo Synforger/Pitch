@@ -3,8 +3,8 @@
 Some readings of a code depend on its text alone (the modules it imports, what it walks, what it writes, what it
 reaches, the stretches that can name a file). Each is wrapped by `kept`. For a text a call imports (`remember`), the
 reading is looked up under the text's sha256 in a folder of the version of the reading, and is made and saved
-where it is not there (`fill`). A text no call imports (the code of the command line itself) is read as before, and
-nothing of it is kept.
+where it is not there (`fill`). A text no call imports (the code of the command line itself) is read once a judgement,
+and nothing of it is saved.
 
 The version is a hash of every file the readings run on (the hook's code and tables, the shared modules), the Python
 that runs them, the home folder and the variables that say where temporary files go (some readings write these out), so
@@ -20,6 +20,7 @@ a call imports.
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import importlib
 import json
@@ -76,6 +77,8 @@ _digests: dict[str, str] = {}
 _parts_of: dict[str, tuple[str, str]] = {}
 #: The entries read or made in this process, by sha256.
 _entries: dict[str, _Entry] = {}
+#: What each reading made of a text no call imports, as JSON, by the reading's key and the text: for this process only.
+_made: dict[tuple[str, str], str] = {}
 #: The keys a late reading added to each entry, saved as the process ends.
 _late: dict[str, set[str]] = {}
 #: Whether the folders of other versions were removed in this process.
@@ -97,12 +100,23 @@ def kept(name: str, *, variants: tuple[dict[str, Any], ...] = ({},), encode: Cal
     ends (its `variants` are empty). A reading of a code `unless` says went by the call being judged is not kept."""
 
     def decorate(function: Callable[..., Any]) -> Callable[..., Any]:
+        def once(code: str, options: dict[str, Any]) -> Any:
+            """The reading of a text no call imports, made once: each asker gets values of its own, as from a kept one."""
+            asked = key_of(name, options), code
+            if (made := _made.get(asked)) is not None:
+                return decode(json.loads(made))
+            result = function(code, **options)
+            if unless is None or not unless(code):
+                with contextlib.suppress(TypeError, ValueError):
+                    _made[asked] = json.dumps(encode(result))
+            return result
+
         @functools.wraps(function)
         def inner(code: str, **options: Any) -> Any:
             digest, within = _digests.get(code), ""
             if digest is None:
                 if code not in _parts_of:
-                    return function(code, **options)
+                    return once(code, options)
                 digest, within = _parts_of[code]
             entry = _entry(digest)
             key = key_of(name, options) + within

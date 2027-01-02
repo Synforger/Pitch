@@ -118,6 +118,7 @@ import contextlib
 import dataclasses
 import fnmatch
 import functools
+import gc
 import glob
 import importlib.util
 import io
@@ -138,6 +139,9 @@ from typing import NamedTuple, TypeVar
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "git-hooks" / "_internal"))
+from import_folders import keep_one_of_each_folder  # noqa: E402
+
+keep_one_of_each_folder()     # ahead of the parts below, each of which may put its folder in again
 import after_queue  # noqa: E402
 import after_settle  # noqa: E402
 import agent_tooling  # noqa: E402
@@ -190,7 +194,7 @@ import refusal_hints  # noqa: E402
 import remote_runs  # noqa: E402
 import line_links  # noqa: E402
 import relative_links  # noqa: E402
-from path_forms import holds, holds_as_written, holds_below, line_holds, resolved  # noqa: E402
+from path_forms import holds, holds_as_written, holds_below, line_holds, remembering, resolved  # noqa: E402
 import boundary_keys  # noqa: E402
 import carried_text  # noqa: E402
 import container_commands  # noqa: E402
@@ -1828,10 +1832,8 @@ def line_tokens(line: str) -> tuple[str, ...]:
     judged = calls.line.current()
     read = with_substitutions_held(with_read_files_held(with_line_breaks(escaped_dollars.as_split(line)),
                                                         None if judged is None else judged.command))
-    lexer = shlex.shlex(read, posix=True, punctuation_chars=True)
-    lexer.whitespace_split = True
-    lexer.commenters = ""      # with_line_breaks left the comments out: a `#` inside a word (`$#`) is no comment
-    return tuple(lexer)
+    # with_line_breaks left the comments out: a `#` inside a word (`$#`) is no comment
+    return tuple(shell_lines.split_punctuated(read))
 
 
 # A word that, with the `(` after it, opens the list an array is set to (`F=(a b)`, `F+=(c)`).
@@ -12289,6 +12291,26 @@ def sends_apart(command: str, cwd: str) -> bool:
 JUDGED: list[dict] = []
 
 
+#: How many objects are made between two looks of the garbage collector while a call is judged: at Python's 2000 it
+#: looked some 80 times on a long line. What is left in a cycle is still taken back, fifty times more seldom.
+COLLECT_EVERY = 100_000
+
+
+def sparing_the_collector(judge: Callable[[], int]) -> Callable[[], int]:
+    """`judge`, with the garbage collector looking seldom while it runs (COLLECT_EVERY), and with what it made set
+    aside from the collector as it returns. The process ends after one judgement, and Python looks through every
+    object once more as it ends: tens of milliseconds after a long line, for nothing, as files are closed and what is
+    printed is written out without that look."""
+    @functools.wraps(judge)
+    def sparing() -> int:
+        gc.set_threshold(COLLECT_EVERY)
+        try:
+            return judge()
+        finally:
+            gc.freeze()
+    return sparing
+
+
 def noting_start(judge: Callable[[], int]) -> Callable[[], int]:
     """`judge`, with the start of the call it judged kept as it returns (settings_watch.started): the call runs from
     then on. A refused call runs nothing and its record is taken away with the old ones."""
@@ -12334,11 +12356,13 @@ def judged_again_too(variable: str, asks: Callable[[], bool]) -> Callable[[Calla
 
 def forgetting_answers(judge: Callable[[], int]) -> Callable[[], int]:
     """`judge`, with what it kept of its askings (ANSWERS) dropped as it returns: the call it judged may change
-    them, as one that makes a repository does."""
+    them, as one that makes a repository does. A judgement of a call also asks once where a path leads
+    (path_forms.remembering); a command of the guard's own (`ask`, the children) asks each time."""
     @functools.wraps(judge)
     def forgetting() -> int:
         try:
-            return judge()
+            with contextlib.nullcontext() if len(sys.argv) > 1 else remembering():
+                return judge()
         finally:
             ANSWERS.clear()
     return forgetting
@@ -12356,6 +12380,7 @@ def refusing_unjudged(judge: Callable[[], int]) -> Callable[[], int]:
     return refusing
 
 
+@sparing_the_collector
 @noting_start
 @judged_again_too(cdpath.OFF, cdpath.took)
 @judged_again_too(escaped_dollars.AGAIN, escaped_dollars.found)

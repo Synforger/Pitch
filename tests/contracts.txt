@@ -28,6 +28,7 @@
 tests/_internal/helpers.bash                | tests/_internal/helpers.bats                                | A run with a failed test ends as soon as its tests have, not at the time limit of a test.
 
 # --- shared readers ---
+_common/path_forms.py                       | tests/_common/kept-readings.bats                            | What one judgement of a call keeps of its readings answers for no other line or folder, and for no file system changed since.
 _common/guard_places.py                     | tests/_common/places.bats                                   | The guard finds its settings, marks and caches in the platform's folders, or in the standard places when there is no platform.
 _common/relayed_text.py                     | tests/_common/relayed-text.bats                             | The prints of the text an area's sessions relayed are kept as numbers only, per area and day, for a limited time and amount, and read back sorted.
 _common/trials.py                           | tests/_common/trials.bats                                   | A check on trial stops or records only as the machine says and stops when that cannot be read; a check not on trial always stops; its record keeps one whole line a push, for 30 days.
