@@ -494,7 +494,7 @@ link_world() {
     local scratch="${BATS_TEST_TMPDIR}/scratch"
     mkdir -p "${scratch}/proj/.claude"
     printf '{}\n' > "${scratch}/proj/.claude/settings.json"
-    runs_free s1 "ln -s ${H}/.claude/history.json /tmp/lk" "ln -s ${H}/.claude-empty /tmp/lk" "ln -s ${H}/notes /tmp/lk" \
+    runs_free s1 "ln -s ${H}/.claude/history.json /tmp/lk" "ln -s ${H}/notes /tmp/lk" \
         "ln -s ${H}/notes/settings.json /tmp/lk" "cp ${H}/notes/a.md /tmp/lk" "cp -s ${H}/notes/a.md /tmp/lk" \
         "ln -s ${scratch}/proj/.claude/settings.json /tmp/lk" "ln -s ${scratch}/proj/.claude /tmp/lk" \
         "ln -s ${H}/notes/a.md ${H}/.claude/alias.md" "readlink ${H}/.claude/settings.json; ls -l ${H}/.claude" \

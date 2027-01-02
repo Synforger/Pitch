@@ -114,9 +114,10 @@ refused_links() {
 }
 
 @test "kept links: no link is made to the settings, to a file of them, or to a folder over them" {
+    mkdir -p "${H}/.claude-empty"       # a config folder of Claude Code by its name: records of sessions go below it
     refused_links "ln -s ${GUARD_CONFIG_DIR} l" "ln -sfn ${GUARD_CONFIG_DIR}/ l" "ln ${GUARD_CONFIG_DIR}/areas.txt l" \
         "ln -s ${H}/.config l" "ln -s ${H} l" "ln -s ${H%/*} l" "ln -s / l" "ln -s ~/.config l" \
-        "ln -s \"\$HOME/.config\" l" "ln -s ../.config l"
+        "ln -s \"\$HOME/.config\" l" "ln -s ../.config l" "ln -s ${H}/.claude-empty l"
 }
 
 @test "kept links: a link to a kept place is refused however the command comes to spell or make it" {
@@ -147,8 +148,11 @@ refused_links() {
 @test "kept links: a loop or a function whose second pass writes through its own link is refused" {
     local a="cp x.txt l/guard/areas.txt; ln -s ${H}/.config l"
     refused_links "for i in 1 2; do ${a}; done" "while true; do ${a}; done" "until false; do ${a}; done" \
-        "for ((i=0; i<2; i++)); do ${a}; done" "f() { ${a}; }; f; f" "bash -c 'for i in 1 2; do ${a}; done'" \
+        "for ((i=0; i<2; i++)); do ${a}; done" "bash -c 'for i in 1 2; do ${a}; done'" \
         "eval '${a}'; eval '${a}'" "seq 2 | xargs -I{} bash -c '${a}'"
+    # a function is read where it is called, so the write of its second call is refused ahead of the link
+    bash_in "${H}/scratch" "f() { ${a}; }; f; f"
+    denied
 }
 
 @test "kept links: a link to anything else is made as before" {
