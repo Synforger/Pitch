@@ -10,6 +10,7 @@ word after it, a config key) counts as reaching outside.
 """
 from __future__ import annotations
 
+import bisect
 import os
 import re
 import sys
@@ -63,6 +64,18 @@ REMOTE_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]*")
 #: An address git reads as no path of this machine: one with a `:` before its first `/` (`host:path`,
 #: `user@host:path`, a URL with its scheme, `ext::…`).
 ELSEWHERE = re.compile(r"[^/]*:")
+# What may set a name again in shell code (check_code): a command that takes names, `unset`, which takes one away, where
+# their command ends, a name that stands alone, a name written with `+=` or an index, a name assigned, and where an
+# arithmetic opens and ends. A name that is no plain word (`a[0]`) is searched for by itself (_searched_set_again).
+TAKES_NAMES = re.compile(r"\b(?:for|select|read|mapfile|readarray|getopts|printf[ \t]+-v)\b")
+UNSETS = re.compile(r"\bunset\b")
+COMMAND_END = re.compile(r"[;&|\n<>]")
+PLAIN_NAME = re.compile(r"\w+")
+NAME_ALONE = re.compile(r"(?<![$\w{/.-])(\w+)(?![\w/.-])")
+ADDED_TO = re.compile(r"(?<![\w$])(\w+)(?=\+=|\[[^\]\n]*\]=)")
+ASSIGNED = re.compile(r"(?<![\w$])(\w+)(?=[ \t]*(?:[-+*/%&^|]|<<|>>)?=(?!=))")
+ARITHMETIC_OPENS = re.compile(r"\(\(|\blet\b")
+ARITHMETIC_ENDS = re.compile(r"[\n;]|\)(?=\))")
 
 
 class Handed(NamedTuple):
@@ -200,16 +213,13 @@ class NewRepositories:
         (`for T in …`, `read T`, `T+=…`, `(( T = … ))`, `let T=…`), or that `text_taken_in` assigns, may stand
         elsewhere when git runs; `unset` takes a variable of git's away, which leads nowhere. And a config the
         line writes itself, in any heredoc, may move where git sends (REWRITES)."""
+        set_again, unset = _names_set_again(shell_code, text_taken_in)
         for name in sorted(self._named | PLACE_VARIABLES):
-            setters = "for|select|read|mapfile|readarray|getopts|printf[ \t]+-v"
-            if name not in PLACE_VARIABLES:
-                setters += "|unset"
-            word = re.escape(name)
-            assigned = rf"(?<![\w$]){word}[ \t]*(?:[-+*/%&^|]|<<|>>)?=(?!=)"
-            if re.search(rf"\b(?:{setters})\b[^;&|\n<>]*?(?<![$\w{{/.-]){word}(?![\w/.-])"
-                         rf"|(?<![\w$]){word}(?:\+=|\[[^\]\n]*\]=)"
-                         rf"|(?:\(\(|\blet\b)(?:(?!\)\))[^\n;])*?{assigned}", shell_code) \
-                    or re.search(assigned, text_taken_in):
+            if PLAIN_NAME.fullmatch(name):
+                again = name in set_again or (name not in PLACE_VARIABLES and name in unset)
+            else:
+                again = _searched_set_again(name, shell_code, text_taken_in)
+            if again:
                 self._outside.append(f"{name} is also set by a loop or a builtin")
         for target in self._referred:
             if target in self._named | PLACE_VARIABLES or UNKNOWN_NAME.search(target):
@@ -334,3 +344,35 @@ class NewRepositories:
                 return None
             at += 1
         return operands
+
+
+def _names_set_again(shell_code: str, text_taken_in: str) -> tuple[set[str], set[str]]:
+    """The plain names `shell_code` or `text_taken_in` sets again, and those `shell_code` unsets. Each text is read in
+    one pass, however many names are asked about: a long line holds many of both."""
+    set_again = set(ADDED_TO.findall(shell_code)) | set(ASSIGNED.findall(text_taken_in))
+    unset: set[str] = set()
+    for part in COMMAND_END.split(shell_code):
+        for setter, names in ((TAKES_NAMES, set_again), (UNSETS, unset)):
+            if found := setter.search(part):
+                names.update(NAME_ALONE.findall(part, found.end()))
+    opened = [found.end() for found in ARITHMETIC_OPENS.finditer(shell_code)]
+    if opened:      # an assignment counts where an arithmetic opened before it and has not ended
+        closed = [found.start() for found in ARITHMETIC_ENDS.finditer(shell_code)]
+        for found in ASSIGNED.finditer(shell_code):
+            before = bisect.bisect_right(opened, found.start())
+            if before:
+                end = bisect.bisect_left(closed, opened[before - 1])
+                if end == len(closed) or closed[end] >= found.start():
+                    set_again.add(found[1])
+    return set_again, unset
+
+
+def _searched_set_again(name: str, shell_code: str, text_taken_in: str) -> bool:
+    """_names_set_again for one name that is no plain word, searched for as it is spelled."""
+    setters = "for|select|read|mapfile|readarray|getopts|printf[ \t]+-v|unset"
+    word = re.escape(name)
+    assigned = rf"(?<![\w$]){word}[ \t]*(?:[-+*/%&^|]|<<|>>)?=(?!=)"
+    return bool(re.search(rf"\b(?:{setters})\b[^;&|\n<>]*?(?<![$\w{{/.-]){word}(?![\w/.-])"
+                          rf"|(?<![\w$]){word}(?:\+=|\[[^\]\n]*\]=)"
+                          rf"|(?:\(\(|\blet\b)(?:(?!\)\))[^\n;])*?{assigned}", shell_code)
+                or re.search(assigned, text_taken_in))
