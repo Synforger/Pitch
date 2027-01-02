@@ -10956,14 +10956,46 @@ GIT_ASK_TIMEOUT_S = 10
 def fetch_calls(line: str) -> list[list[str]]:
     """The words of each command of a line (read as spells_call reads it) that sends or fetches
     (send_program_variables.fetches), in order."""
+    return [words for words in line_commands(line) if send_program_variables.fetches(words)]
+
+
+def line_commands(line: str) -> list[list[str]]:
+    """The words of each command of a line, read as spells_call reads it, in order."""
     found: list[list[str]] = []
 
     def collect(words: list[str]) -> bool:
-        if send_program_variables.fetches(words):
-            found.append(words)
+        found.append(words)
         return False
 
     spells_call(line, collect)
+    return found
+
+
+def function_fetches(reach: str, command: str, assigned: str) -> list[list[str]]:
+    """The calls that send or fetch which `reach`, a part of `command` that a variable reaches, runs through the
+    functions `command` defines: in the body of each function it calls, and of each those call in turn, and in a body
+    with the words of the call written in (`run() { "$@"; }`). Where a body was moved behind its call
+    (with_script_calls), all of `command` from where `assigned` is given its value is read."""
+    from calls import function_calls
+
+    bodies = function_calls.defined_bodies(command)
+    if not bodies:
+        return []
+    found: list[list[str]] = []
+    seen: set[str] = set()
+    left = [reach]
+    while left:
+        for words in line_commands(left.pop()):
+            name = words[0] if words else ""
+            if name not in bodies or name in seen:
+                continue
+            seen.add(name)
+            if bodies[name].strip() == function_calls.MOVED:
+                found += fetch_calls(after_assignment(command, assigned))
+            found += fetch_calls(bodies[name])
+            left.append(bodies[name])
+    if seen:
+        found += fetch_calls(function_calls.with_calls_filled(reach, sourced=(command,)))
     return found
 
 
@@ -11073,14 +11105,16 @@ def swapped_send(command: str, swapped: tuple[str, ...] = (), cwd: str = "") -> 
     `clone`, `remote update`, `submodule update`, `submodule sync`) runs another git or connects with another program,
     or None: a variable that does (send_program_variables.NAMES) stands before that call, or is set by a command
     before it, or one of git's own settings given to it with `-c` does. A variable in front of another command
-    (`PATH=x make; git push`) is that command's. `swapped` is what the commands around this one set, which the code
+    (`PATH=x make; git push`) is that command's; one in front of a function, or set before its call, reaches what the
+    function runs (function_fetches). `swapped` is what the commands around this one set, which the code
     it runs gets in its environment. An ssh command (`GIT_SSH_COMMAND`, `-c core.sshCommand`, the `core.sshCommand` of
     the repository) passes where a line of a routes file spells it for each host the call goes to (ssh_command_refusal);
     every other swap is refused."""
     given_command = False
     for step in send_program_variables.swapping_steps(command):
         name = step.word.partition("=")[0].rstrip("+")
-        calls = fetch_calls(step.before or after_assignment(command, name))
+        reach = step.before or after_assignment(command, name)
+        calls = [*fetch_calls(reach), *function_fetches(reach, command, name)]
         if not calls:
             continue
         if name == "PATH" and send_program_variables.names_system_programs(step.word.partition("=")[2]):

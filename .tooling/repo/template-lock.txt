@@ -1,4 +1,4 @@
-# template: 77439586b67db0e10f5e5746e93c6ca241aa9e2c
+# template: 47eab7b38ea2dd93792b5cb3533e469ac76cf9b7
 100755 487570ef6a849d02c8b97d0494933cbecb9b28c7 .githooks/pre-commit
 100644 4591efe3e6694d3771b84c6679d23e7deb5acf4a .github/workflows/README.md
 100644 29dbdcb08f3d6933063b7ec6a1d4128bb6f3e828 .github/workflows/ci.yml
@@ -6,8 +6,8 @@
 100644 1d462a3b13dcd05d1b2b82124b9122dce91cccc9 .tooling/generate/gen_third_party_notices.py
 100755 868c315d3d7a31f4e3e9b1164b794af6d135b36e .tooling/github/post-init-github-settings.sh
 100755 4d13c74bd52d855b425038a3d47153189acc857f .tooling/github/setup-branch-protection.sh
-100755 6cb9e90939f53397ba53e7d9f9ccb0a7b74b46fe .tooling/local-ci/audit.sh
-100644 156e8e79a6b56cbe1664accc639deec8c9bebac0 .tooling/local-ci/audit_targets.py
+100755 f510a448cdd25049386ed1a386febaa38ac90b72 .tooling/local-ci/audit.sh
+100644 969f207aac09970e8d3d1a10d65efffdb2be69e5 .tooling/local-ci/audit_targets.py
 100644 31eb99d389041d9c77cb28d86dd56ba857824e3f .tooling/local-ci/check_test_contracts.py
 100755 25868c96e4b03e80cc1e9b382ffaf1721a7e4faa .tooling/local-ci/clean.sh
 100644 fca5a65922782a45a836d249662610631167a1cd .tooling/local-ci/commit_gate_checks.py
