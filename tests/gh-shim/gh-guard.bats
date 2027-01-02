@@ -538,6 +538,81 @@ sends() {
     if [ "${status}" -eq 0 ] || ran; then echo "sent with a NUL on the input"; return 1; fi
 }
 
+# --- how the words of a call are read ----------------------------------------------
+
+@test "gh-guard: a field read from the standard input is scanned however it is written" {
+    local form
+    for form in "-F body=@-" "-Fbody=@-" "-F=body=@-" "--field body=@-" "--field=body=@-" "-iF body=@-"; do
+        rm -f "${RAN_MARKER}"
+        run bash -c "printf 'note %s\n' '${SENTINEL}' | gh api repos/synforger/tool/issues ${form}"
+        if [ "${status}" -eq 0 ] || ran; then echo "sent: ${form}"; return 1; fi
+    done
+}
+
+@test "gh-guard: the other ways gh takes a text from the standard input are scanned" {
+    local form
+    for form in "workflow run w.yml -F note=@-" "workflow run w.yml --json" "agent-task create --from-file -" \
+            "agent-task create --from-file=-"; do
+        rm -f "${RAN_MARKER}"
+        run bash -c "printf '{\"note\": \"%s\"}\n' '${SENTINEL}' | gh ${form}"
+        if [ "${status}" -eq 0 ] || ran; then echo "sent: ${form}"; return 1; fi
+    done
+}
+
+@test "gh-guard: a clean field from the standard input reaches gh with the input as it was" {
+    printf '#!/usr/bin/env bash\ncat > "%s"\n' "${RAN_MARKER}" > "${REAL_DIR}/gh"
+    run bash -c "printf 'ordinary text\n' | gh api repos/synforger/tool/issues -Fbody=@-"
+    [ "$status" -eq 0 ]
+    [ "$(cat "${RAN_MARKER}")" = "ordinary text" ]
+}
+
+@test "gh-guard: a send written with its value joined to a short option is scanned" {
+    printf 'note %s\n' "${SENTINEL}" > "${BATS_TEST_TMPDIR}/worded.md"
+    cd "${BATS_TEST_TMPDIR}" || return 1
+    holds api repos/synforger/tool/issues "-fbody=${SENTINEL}"
+    holds api repos/synforger/tool/issues -if "body=${SENTINEL}"
+    holds api repos/synforger/tool/issues -Fbody=@worded.md
+    holds api repos/synforger/tool/issues -iFbody=@worded.md
+    holds api repos/synforger/tool/issues --field=body=@worded.md
+}
+
+@test "gh-guard: a file named by an option of its own command is scanned" {
+    printf 'note %s\n' "${SENTINEL}" > "${BATS_TEST_TMPDIR}/worded.md"
+    cd "${BATS_TEST_TMPDIR}" || return 1
+    holds agent-task create --from-file worded.md
+    holds agent-task create --from-file=worded.md
+    holds pr create --recover worded.md
+    holds issue create --recover=worded.md
+    holds gist edit abc123 --add=worded.md
+}
+
+@test "gh-guard: a joined value that carries nothing flagged is sent, and a joined read is not scanned" {
+    printf 'plain\n' > "${BATS_TEST_TMPDIR}/plain.md"
+    cd "${BATS_TEST_TMPDIR}" || return 1
+    sends api repos/synforger/tool/issues -fbody=ordinary
+    sends api repos/synforger/tool/issues -Fbody=@plain.md
+    sends agent-task create --from-file plain.md
+    # -q and -H take their value: nothing here sends, so nothing is scanned
+    sends api "repos/synforger/${SENTINEL}" -q.name -H "Accept: application/json"
+    sends api "repos/synforger/${SENTINEL}" --jq .name -i
+}
+
+@test "gh-guard: an option's value that spells a read does not make a send a read" {
+    holds pr -t status create -b "${SENTINEL}"
+    holds issue --title list create --body "${SENTINEL}"
+    holds label -c view create "${SENTINEL}"
+    holds release --title view create v1 --notes "${SENTINEL}"
+    holds pr -R list comment 1 -b "${SENTINEL}"
+    holds -- pr comment 1 -b "${SENTINEL}"
+}
+
+@test "gh-guard: a read with its options joined or behind the verb is still passed through unscanned" {
+    sends pr view 1 --repo "synforger/${SENTINEL}"
+    sends pr --repo="synforger/${SENTINEL}" list
+    sends pr -Rsynforger/"${SENTINEL}" view 1
+    sends issue list --label "${SENTINEL}" --search list
+}
+
 # --- what the shim leaves behind ---------------------------------------------------
 
 # mktemp ignores TMPDIR on macOS, so a stand-in ahead of it says where the shim's files are made.
