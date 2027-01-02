@@ -26,6 +26,7 @@ import agent_tooling
 import cdpath
 import destination_words
 import guard_places
+import judging_git
 from later import later_pattern
 
 #: A stretch of text that may spell a file or a folder, a pattern of them included.
@@ -116,8 +117,8 @@ def _on_origin(path: str) -> bool:
     environment = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
 
     def git(folder: str, *words: str, stdin: str | None = None) -> str:
-        return subprocess.run(["git", "-C", folder, *words], input=stdin, capture_output=True, text=True, check=True,
-                              env=environment, timeout=GIT_SECONDS).stdout.strip()
+        return judging_git.run(words, folder=folder, input=stdin, capture_output=True, text=True, check=True,
+                               env=environment, timeout=GIT_SECONDS).stdout.strip()
 
     try:
         top = git(os.path.dirname(path), "rev-parse", "--show-toplevel")

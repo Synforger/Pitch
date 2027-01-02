@@ -343,6 +343,26 @@ go(sys.argv[2:])'; do
     done
 }
 
+@test "area-guard: a guard key code of another language writes with git is refused, and one it only reads passes" {
+    local command
+    for command in "perl -e 'system(\"git config guard.scope exempt\")'" \
+                   "perl -e '\`git config guard.scope exempt\`'" \
+                   "echo a | perl -pe '\$_=\`git config guard.scope exempt\`'" \
+                   "ruby -e 'system(\"git config guard.scope exempt\")'" \
+                   "node -e 'require(\"child_process\").execSync(\"git config guard.scope exempt\")'" \
+                   "node -e 'require(\"child_process\").execFileSync(\"git\", [\"config\", \"guard.exemptPrefix\", \"x\"])'" \
+                   "perl -e 'system(\"git config --get guard.scope; git config guard.scope exempt\")'"; do
+        bash_in "${PERSONAL}" "${command}"
+        denied || { echo "not refused: ${command}"; return 1; }
+    done
+    for command in "perl -e 'system(\"git config --get guard.scope\")'" \
+                   "ruby -e 'system(\"git config --show-origin --get guard.localHooks\")'" \
+                   "node -e 'require(\"child_process\").execSync(\"git -C . config get guard.scope\")'"; do
+        bash_in "${PERSONAL}" "${command}"
+        passed || { echo "refused: ${command}: ${output}"; return 1; }
+    done
+}
+
 @test "area-guard: reading a guard key passes, however it is spelled" {
     for command in "git config core.hooksPath" "git config --global core.hooksPath" \
                    "git config get core.hooksPath" "git config --show-origin guard.scope" \

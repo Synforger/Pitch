@@ -15,6 +15,7 @@ import os
 from collections.abc import Callable
 from pathlib import Path
 
+import code_options
 from calls import languages, line_writes
 from calls.line import Line
 from path_forms import holds
@@ -56,15 +57,20 @@ def head(name: str, here: str, line: Line | None) -> bytes | None:
     else the disk's (a text added to the file leaves its first line), else the first line of what the
     command writes. None when there is none. Read once a call of the hook (see `text`)."""
     path = resolved(name, here)
-    written = [text.encode("utf-8", "replace").split(b"\n", 1)[0][:SHEBANG_BYTES]
-               for key in _keys(name, here) for text in written_at(key, COPY_DEPTH, line)]
+    keys = _keys(name, here)
+    written = [_first_line(text) for key in keys for text in written_at(key, COPY_DEPTH, line)]
     if shebang := next((first for first in written if first.startswith(b"#!")), None):
         return shebang
     try:
         with open(path, "rb") as file:
             return file.readline(SHEBANG_BYTES)
     except OSError:
+        written = written or [_first_line(text) for text in _read_beside(keys[0], line, disk_text)]
         return written[0] if written else None
+
+
+def _first_line(text: str) -> bytes:
+    return text.encode("utf-8", "replace").split(b"\n", 1)[0][:SHEBANG_BYTES]
 
 
 @functools.lru_cache(maxsize=None)
@@ -77,8 +83,9 @@ def text(name: str, here: str, line: Line | None, shell: bool = False) -> str | 
     again. The disk is as the call finds it, and a line keeps what it writes (Line.writes)."""
     path = resolved(name, here)
     read = script_text if shell else disk_text
-    written = (each for key in _keys(name, here) for each in written_at(key, COPY_DEPTH, line, read))
-    texts = [each for each in (read(path), *written) if each is not None]
+    keys = _keys(name, here)
+    written = (each for key in keys for each in written_at(key, COPY_DEPTH, line, read))
+    texts = [each for each in (read(path), *written, *_read_beside(keys[0], line, read)) if each is not None]
     return "\n".join(texts) if texts else None
 
 
@@ -145,6 +152,35 @@ def written_at(path: str, depth: int, line: Line | None, read: Callable[[Path], 
     return texts
 
 
+def _read_beside(path: str, line: Line | None, read: Callable[[Path], str | None]) -> list[str]:
+    """What the line puts into the file at a real path that is read beside what it holds: what it writes or copies
+    into a file of that last name in a folder it names only as it runs (line_writes.by_last_name), and what an edit in
+    place puts into the file (calls.edit_texts). Neither need be in it, so each text is given only as it reads by
+    itself, and takes nothing from what the file holds."""
+    if line is None:
+        return []
+    writes = line.writes
+    texts: list[str] = []
+    for key in dict.fromkeys((*writes.texts, *writes.copies)):
+        if key.startswith(line_writes.NAMED + "/"):
+            if not _same_place(os.path.basename(key), os.path.basename(path)):
+                continue
+        elif not (key.startswith(line_writes.EDITED + "/") and _same_place(key[len(line_writes.EDITED):], path)):
+            continue
+        found = writes.texts.get(key, ())
+        if key.startswith(line_writes.EDITED) and path.endswith(".py"):
+            # one word put into Python is a name or part of a string there; read alone it is taken for a name written
+            found = [text for text in found if len(text.split()) > 1]
+        texts += found
+        for source in writes.copies.get(key, ()):
+            texts += [each for each in (read(Path(source)), *written_at(source, COPY_DEPTH - 1, line, read))
+                      if each is not None]
+    if not texts:
+        return []
+    from code_writes import python_texts    # a line that writes no such file loads none of it
+    return list(python_texts.read_alone(texts, path.endswith(".py")))
+
+
 def _python_written(path: str, line: Line) -> list[str]:
     """What the Python code the line starts puts at a real path (code_writes.python_texts)."""
     found: list[str] = []
@@ -187,7 +223,10 @@ def closes_heredoc(name: str, here: str, line: Line | None) -> bool:
 
 
 def fed_texts(kind: str, line: Line | None) -> list[str | None]:
-    """The texts the command feeds a shell on standard input, for a shell that is handed no file."""
-    if kind != "shell" or line is None:
+    """The texts the command feeds a shell on standard input, for a shell that is handed no file; and an `awk` that
+    takes its program there (`-f -`)."""
+    if line is None or kind != "shell" and not code_options.takes_program(kind):
         return []
-    return [fed for program, fed in line.writes.fed if languages.language_of(program) == "shell"]
+    return [fed for program, fed in line.writes.fed
+            if (languages.language_of(program) == "shell" if kind == "shell"
+                else code_options.takes_program(os.path.basename(program)))]
