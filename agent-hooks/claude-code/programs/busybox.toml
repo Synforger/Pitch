@@ -1,0 +1,4 @@
+# busybox: runs the applet its first word names, with the words after it, as that program
+names = ["busybox"]
+
+[[runs_rest]]

@@ -1322,9 +1322,16 @@ step earlier, before each tool call, from the same `areas.txt`:
   beside the reading of the line as it stands: a `for`, `while` or `until` body that both writes and changes where
   the shell stands or what a name holds goes round again, and a call of a function the line defines runs its body
   there (`for i in 1 2; do cp x areas.txt; cd <folder>; done`, `f() { …; }; f; f`). A round is read twice and no
-  more, so what only a third round reaches is not seen (`cd $d; d=<folder>`, a value handed on through two names),
-  and neither is a value the reading does not hold at all (`set -- <folder>` then `$1`, `read d < file`). Where a
-  command sends and what it reads are judged on the line as it stands. What a command names to read, and what
+  more, so what only a third round reaches is not seen (`cd $d; d=<folder>`, a value handed on through two names).
+  The same reading writes out what the line spells a name is given by other ways: the words of `set` as `$1`,
+  `$@` and a `for` over them, after each `shift`; a slice of an array (`"${a[@]:1}"`); and what `$(echo …)`,
+  `$(printf …)`, `$(dirname …)`, `$(cd <folder> && pwd)` or `$(realpath …)` prints of words written out. A value
+  it does not hold is still not seen: what a file or another program gives (`read d < file`, `d=$(cat file)`,
+  `$(find …)`, `$(python3 …)`) and a substitution that holds a variable (`$(echo $e)`). Nor are a substitution
+  anywhere but in the value of an assignment (`for d in $(echo <folder>)`, `set -- $(echo <folder>)`), one that runs
+  what prints through another program (`$(command echo …)`), and a word of `set` that code takes as an argument of
+  its own (`python3 -c … "$1"`, read there as `sys.argv`). Where a command sends and what it reads are judged on the
+  line as it stands. What a command names to read, and what
   it walks, is judged with the values the line holds written out too (`d=a; cat "$d/../x"`, the name `read` takes
   from an `echo`, an element of an array, what `xargs` takes from an `echo`). Code handed to a shell or an
   interpreter (`bash -c`, `eval`, a heredoc) is read with those values written out too, and Python that composes a
@@ -1567,9 +1574,14 @@ step earlier, before each tool call, from the same `areas.txt`:
   `-f` file, that has `system` or a pipe outside its strings, comments and
   regular expressions (`agent-hooks/claude-code/programs/awk.toml`), and what it
   hands over is judged for switching the guards off as a typed command is. A
-  program of `awk` that starts nothing is judged by its words. A value handed with
-  `-v`, a command the code puts together of pieces and `awk` inside a shell's `-c`
-  string are not read for that judgement.
+  program of `awk` that starts nothing is judged by its words. A value `-v` hands
+  a program that starts one is judged as a command too.
+  For switching the guards off, each string of more than one word in Node, Ruby,
+  Perl or AppleScript code that calls a shell is likewise judged as a typed command
+  (a value filled into it standing as not told), in code a shell's `-c` string
+  starts as well. Not read for that: a command the code puts together of pieces,
+  Perl's `qx{…}`, a file removed by the language's own function
+  (`unlink glob(…)`), and the command a `sed` script of GNU runs with `e`.
   A relative name is a file of the folder the
   command stands in when it reaches that word: `cd`, `pushd` / `popd` move it
   and a `( … )` subshell gives the place back, so `cd /a && echo x > out`

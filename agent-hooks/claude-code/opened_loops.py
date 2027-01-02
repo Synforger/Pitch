@@ -156,7 +156,8 @@ def _changes(items: list[Item]) -> bool:
     for (words, _, _, _), _, _ in items:
         head = _program(words)
         given = words if not head or head[0] in DECLARING else words[:len(words) - len(head)]
-        if head[:1] and head[0] in CHANGES or any(map(SETS.match, given)) or any(map(DEFAULT_SETS.search, words)):
+        if head[:1] and head[0] in CHANGES or head[:2] == ["printf", "-v"] or any(map(SETS.match, given)) \
+                or any(map(DEFAULT_SETS.search, words)):
             return True
     return False
 
@@ -217,7 +218,8 @@ def _carried(item: Item) -> Item:
     the shell, feeds the next one or carries a block, else the words before its program alone."""
     (words, _, _, ended_by), _, read = item
     head = _program(words)
-    if read or not head or head[0] in CHANGES | DECLARING | CARRIES or ended_by in ("|", "|&"):
+    if read or not head or head[0] in CHANGES | DECLARING | CARRIES or head[:2] == ["printf", "-v"] \
+            or ended_by in ("|", "|&"):
         return item
     return (words[:len(words) - len(head)], [], None, ended_by), [], read
 
@@ -301,13 +303,15 @@ class _TooLong(Exception):
     pass
 
 
-def gone_round(steps: list[Step], fed: Sequence[Fed]) -> tuple[list[Step], list[Fed]] | None:
+def gone_round(steps: list[Step], fed: Sequence[Fed], *, whole: bool = False
+               ) -> tuple[list[Step], list[Fed]] | None:
     """The commands of a line, and the heredocs fed to them in order, as they run when each loop goes round a second
     time and each call of a function the line defines runs its body there: what the first round left behind (where the
     shell stands, what a name holds) is then there for the second. A loop goes round again only where its body both
     changes that and writes. Only the second rounds and the calls, and what follows a call that changes the shell, are
-    whole: the rest is read as the line stands already, and is cut to what bears on them (_carried). None where no
-    command would be read otherwise than the line reads it."""
+    whole: the rest is read as the line stands already, and is cut to what bears on them (_carried) -- but for
+    `whole`, for a reading that writes values out where the first does not. None where no command would be run
+    otherwise than the line stands."""
     waiting = list(fed)
     items: list[Item] = []
     for step in steps:
@@ -322,5 +326,6 @@ def gone_round(steps: list[Step], fed: Sequence[Fed]) -> tuple[list[Step], list[
     if not run.differs:
         return None
     # a command cut to nothing that only stands between two others is left out
-    through = [item for item in map(_carried, through) if item[0][0] or item[0][1] or item[0][3] != ";"]
+    if not whole:
+        through = [item for item in map(_carried, through) if item[0][0] or item[0][1] or item[0][3] != ";"]
     return [step for step, _, _ in through], [each for _, bodies, _ in through for each in bodies] + waiting
