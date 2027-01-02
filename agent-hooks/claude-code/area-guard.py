@@ -11671,8 +11671,10 @@ def code_settings_change(command: str, cwd: str, depth: int = 0) -> str | None:
     that moves one, spelled in code that writes the file, and for the operator's and the machine's files a text the code
     does not spell (read from another file, taken in as it runs). Under a HOME the line or the code moves, only a path
     spelled with the home itself is the operator's."""
-    targets = [*named_with_folders(command, cwd, deployed_code=False)[0],
-               *(path for path, _, _, _ in composed_paths(command, cwd, writes=True, handed=True))]
+    targets = list(named_with_folders(command, cwd, deployed_code=False)[0])
+    # What a file of code composes, or code writes to a word it is handed, is not among those names.
+    if any(words or read_from for _, words, _, read_from in python_runs(command, cwd)):
+        targets += [path for path, _, _, _ in composed_paths(command, cwd, writes=True, handed=True)]
     if not any(settings_file_kind(target, cwd) in ("git", "repository") for target in targets):
         return None
     home = str(Path.home())

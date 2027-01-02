@@ -80,7 +80,9 @@ all_pass() {
 
 @test "a script file that writes the settings is judged as the code of the command, and so is a script it writes" {
     printf 'import shutil\nshutil.copy("/tmp/new", "%s/.gitconfig")\n' "${H}" > "${REPO}/fix.py"
-    all_refused "python3 fix.py" \
+    printf 'from pathlib import Path\nPath.home().joinpath(".config", "git", "config").write_text(input())\n' \
+        > "${REPO}/joined.py"
+    all_refused "python3 fix.py" "python3 joined.py" \
         "$(printf "cat > %s/w.py <<'E'\nimport shutil\nshutil.move('/tmp/new', '%s/.gitconfig')\nE\npython3 %s/w.py" \
             "${REPO}" "${H}" "${REPO}")" \
         "bash -c 'python3 -c \"import shutil; shutil.copy(\\\"/tmp/new\\\", \\\"${H}/.gitconfig\\\")\"'"
