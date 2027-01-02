@@ -1871,3 +1871,13 @@ each_in() {
     bash_in "${H}" "python3 -m scripts.ci.lint && python3 -m scripts.ci.ok"
     passed || { echo "held: ${output}"; return 1; }
 }
+
+@test "area-guard: the default of a positional parameter a script is handed a word for is not where it writes" {
+    local work="${H}/work"
+    mkdir -p "${work}"
+    printf 'rm -f "${1:-%s}/f.txt"\n' "${PERSONAL}" > "${work}/first.sh"
+    printf 'rm -f "${2:-%s}/f.txt"\n' "${PERSONAL}" > "${work}/second.sh"
+    read_case
+    each_in "${work}" passed "bash first.sh ${work}/o" "bash second.sh a ${work}/o"
+    each_in "${work}" denied "bash first.sh" "bash first.sh ''" "bash second.sh ${work}/o"
+}

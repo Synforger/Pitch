@@ -557,6 +557,15 @@ def _given(text: str, words: list[str]) -> str:
     return POSITIONAL.sub(fill, QUOTED_EACH.sub(lambda _: " ".join(_spelled(word) for word in words), text))
 
 
+def without_handed_defaults(text: str, words: Sequence[str]) -> str:
+    """The script with the default of each positional parameter `words` hand it a word for left out (`${1:-x}` as
+    `${1}`): there the default is not what the parameter gives. As it is where its words may be moved or set anew."""
+    if not words or MOVES_WORDS.search(text) or UNREADABLE.search(text) or DEFINES_FUNCTION.search(text):
+        return text
+    return POSITIONAL.sub(lambda found: f"${{{found['braced']}}}" if found["default"] is not None
+                          and int(found["braced"]) <= len(words) and words[int(found["braced"]) - 1] else found[0], text)
+
+
 def _folders_worked_out(text: str) -> str:
     """The text with each `$(dirname <path>)` and `$(cd <folder> && pwd)` of a written path replaced by the folder,
     the inner ones first."""

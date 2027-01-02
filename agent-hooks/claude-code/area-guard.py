@@ -4703,7 +4703,8 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                             if narrow_own and source in reading.imported and source.file and guard_source(source.file):
                                 own_read = frozenset(name for each in reading.imported if each.file
                                                      for name in (each.file.stem, each.file.parent.name))
-                            for text in in_environment(source.program, source.text, ahead):
+                            handed_to = calls.arguments.without_handed_defaults(source.text, source.arguments)
+                            for text in in_environment(source.program, handed_to, ahead):
                                 handed_code(source.program, text, here, from_file=True, look_in=look_in,
                                             file=str(source.file) if source.file else None,
                                             on_disk=not source.written_by_command, own_read=own_read)
