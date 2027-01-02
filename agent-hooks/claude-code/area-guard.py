@@ -2492,6 +2492,9 @@ def said(command: str, cwd: str, depth: int = 0) -> Iterator[Said]:
         yield from (Said(each, standing.here, WORD) for word in re.split(r"""[\s'"`]+""", line)
                     for each in with_braces(word))
         commands = []
+    # what an `echo` or a `printf` pipes into an interpreter that has no code of its own is its here-string
+    commands = [(words, redirects, piped[2], ended_by)
+                for (words, redirects, _, ended_by), piped in zip(commands, piped_code(list(commands)))]
     waiting = list(fed)         # a heredoc's body is read where the command it feeds stands
     held = HeldValues(commands, command, fed)
     for index, ((words, redirects, here_string, ended_by), labels) in enumerate(zip(commands, labels_from(commands))):

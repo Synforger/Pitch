@@ -1795,3 +1795,16 @@ each_in() {
     each_in "${H}" passed $'cat <<\'EOF\' | python3\n'"${own}"$'\nEOF' $'cat <<\'EOF\' | python3 -c \'print(1)\'\n'"${out}"$'\nEOF' \
         $'cat <<\'EOF\' | grep -c open\n'"${out}"$'\nEOF'
 }
+
+@test "area-guard: what code piped into an interpreter or a shell reads marks the session" {
+    local memo="${CASE}/received/memo.md" session=0 command
+    for command in "echo \"print(open('${memo}').read())\" | python3" \
+                   "echo \"require('fs').readFileSync('${memo}')\" | node" "echo 'cat ${memo}' | bash" \
+                   $'cat <<\'EOF\' | python3\nprint(open(\''"${memo}"$'\').read())\nEOF'; do
+        session=$((session + 1))
+        bash_in "${H}" "${command}" "m${session}"
+        passed || { echo "refused: ${command}: ${output}"; return 1; }
+        bash_in "${H}" "echo x > ${PERSONAL}/a.txt" "m${session}"
+        denied || { echo "not marked: ${command}"; return 1; }
+    done
+}
