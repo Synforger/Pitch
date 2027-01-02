@@ -1319,9 +1319,13 @@ step earlier, before each tool call, from the same `areas.txt`:
   beside the reading of the line as it stands: a `for`, `while` or `until` body that both writes and changes where
   the shell stands or what a name holds goes round again, and a call of a function the line defines runs its body
   there (`for i in 1 2; do cp x areas.txt; cd <folder>; done`, `f() { …; }; f; f`). A round is read twice and no
-  more, so what only a third round reaches is not seen (`cd $d; d=<folder>`, a value handed on through two names),
-  and neither is a value the reading does not hold at all (`set -- <folder>` then `$1`, `read d < file`). Where a
-  command sends and what it reads are judged on the line as it stands. What a command names to read, and what
+  more, so what only a third round reaches is not seen (`cd $d; d=<folder>`, a value handed on through two names).
+  The same reading writes out what the line spells a name is given by other ways: the words of `set` as `$1`,
+  `$@` and a `for` over them, after each `shift`; a slice of an array (`"${a[@]:1}"`); and what `$(echo …)`,
+  `$(printf …)`, `$(dirname …)`, `$(cd <folder> && pwd)` or `$(realpath …)` prints of words written out. A value
+  it does not hold is still not seen: what a file or another program gives (`read d < file`, `d=$(cat file)`,
+  `$(find …)`, `$(python3 …)`), and a substitution that holds a variable. Where a command sends and what it reads
+  are judged on the line as it stands. What a command names to read, and what
   it walks, is judged with the values the line holds written out too (`d=a; cat "$d/../x"`, the name `read` takes
   from an `echo`, an element of an array, what `xargs` takes from an `echo`). Code handed to a shell or an
   interpreter (`bash -c`, `eval`, a heredoc) is read with those values written out too, and Python that composes a

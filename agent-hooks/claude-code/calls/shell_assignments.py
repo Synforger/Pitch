@@ -418,6 +418,22 @@ WORD_ENDS = re.compile(r"\\[0t]|\s+")
 ARRAY_LITERAL = re.compile(r"(?<![\w$.-])([A-Za-z_]\w*)=\(([^()]*)\)")
 #: What stands in a value the line does not show.
 NOT_SPELLED = re.compile(r"[$`]")
+#: A word of a command that prints what it spells: nothing in it is filled in as the line runs.
+_LITERAL_WORD = r"""(?:"[^"$`\\]*"|'[^'$`]*'|[^\s"'$`\\;&|<>()*?#]+)"""
+_PRINTING = rf"(?:echo|printf)(?:[ \t]+{_LITERAL_WORD})+"
+#: A name given what a substitution prints, where the line spells all of it (group 1: up to the substitution).
+_ASSIGNED = r"""((?<![\w$.-])[A-Za-z_]\w*\+?="?)"""
+ASSIGNED_PRINT = re.compile(_ASSIGNED + rf"(?:\$\(\s*({_PRINTING})\s*\)|`({_PRINTING})`)")
+ASSIGNED_PATH = re.compile(_ASSIGNED + rf"\$\(\s*(?:realpath|readlink[ \t]+-f)[ \t]+(?:--[ \t]+)?({_LITERAL_WORD})\s*\)")
+ASSIGNED_FOLDER = re.compile(_ASSIGNED + r"(\$\(\s*(?:dirname|cd)\s[^()`]*\))")
+PLAIN_VALUE = re.compile(r"[\w@%+=:,./~-]+")
+#: What a reading that follows positional parameters and array slices has something to follow in: a `set` that gives
+#: words beside a use of them, or a slice of an array.
+SET_WORDS = re.compile(r"(?<![\w./-])set[ \t]+(?:--(?=\s)|[^-+\s;&|])")
+USES_WORDS = re.compile(r"""\$\{?[1-9@*]|\bfor[ \t]+\w+[ \t]*(?:;|\n)""")
+SLICED = re.compile(r"\$\{([A-Za-z_]\w*)\[[@*]\](?::(\d+))?\}")
+#: A positional parameter: `$1` `${1}` `$@` `${@}` `$*`.
+POSITION = re.compile(r"\$(?:([1-9])|\{([1-9])\}|([@*])|\{([@*])\})")
 #: A `%` conversion of a printf format, and what ends a line of what echo and printf write.
 CONVERSION = re.compile(r"%[-+ #0-9.*]*[bdiqsu]")
 WRITTEN_BREAK = re.compile(r"\\n|\n")
@@ -451,6 +467,40 @@ def printed_lines(words: Sequence[str]) -> list[str]:
     else:
         return []
     return [line for line in WRITTEN_BREAK.split(text) if line.strip()]
+
+
+def spelled_out(line: str) -> str:
+    """`line` with each value a name is given by a substitution written as what it prints, where the line spells all
+    of it: `$(echo …)`, `$(printf …)`, `$(dirname …)`, `$(cd X && pwd)`, `$(realpath …)`. Any other stays."""
+    from calls.arguments import DIRNAME, ENTERED     # it imports this module
+
+    def printed(found: re.Match) -> str:
+        try:
+            lines = printed_lines(shlex.split(found[2] or found[3]))
+        except ValueError:
+            return found[0]
+        return found[1] + lines[0] if len(lines) == 1 and PLAIN_VALUE.fullmatch(lines[0]) else found[0]
+
+    def resolved(found: re.Match) -> str:
+        value = found[2].strip("\"'")
+        return found[1] + value if PLAIN_VALUE.fullmatch(value) else found[0]
+
+    def folder(found: re.Match) -> str:
+        for pattern, worked in ((DIRNAME, lambda path: os.path.dirname(path) or "."), (ENTERED, str)):
+            if whole := pattern.fullmatch(found[2]):
+                value = worked(whole["quoted"] if whole["quoted"] is not None else whole["bare"])
+                return found[1] + value if PLAIN_VALUE.fullmatch(value) else found[0]
+        return found[0]
+
+    if "=" not in line or "$(" not in line and "`" not in line:
+        return line
+    return ASSIGNED_FOLDER.sub(folder, ASSIGNED_PATH.sub(resolved, ASSIGNED_PRINT.sub(printed, line)))
+
+
+def gives_words(line: str) -> bool:
+    """Whether a line gives positional parameters it then uses, or takes a slice of an array: what only a reading
+    that follows them (HeldValues.follows) writes out."""
+    return bool(SET_WORDS.search(line) and USES_WORDS.search(line)) or SLICED.search(line) is not None
 
 
 def _bare(words: Sequence[str]) -> list[str]:
@@ -520,6 +570,10 @@ class HeldValues:
         # a loop's variable: (what it held, each word of the loop as the one command line `$name` runs), see lines_of
         self._lines: dict[str, tuple[tuple[str | None, ...], list[list[str]]]] = {}
         self.refs: dict[str, str] = {}      # a name reference (`declare -n R=D`) and the name it stands for
+        # a second reading, which only adds to the first, follows `set`, `shift` and array slices too
+        self.follows = False
+        self.positional: list[str] | None = None    # the words `set` gave, None where the line has given none
+        self._replaced: dict[str, list[str]] = {}   # the elements an array held before it was last written
         self.weigh: Weigh | None = None     # a reader that weighs values says how (_let_go)
         self._frames: list[_Frame] = []
         self._functions: dict[str, tuple[dict[str, str], dict[str, tuple[str, ...]], set[str]]] = {}
@@ -665,7 +719,8 @@ class HeldValues:
                 self.also[name] = beside if own or weigh is None else _let_go(beside, weigh)
         else:
             self.also.pop(name, None)
-        self.arrays.pop(name, None)
+        if name in self.arrays:
+            self._replaced[name] = self.arrays.pop(name)
         self._runs.pop(name, None)     # the lines a loop gave it, whatever it is given now
 
     def hold(self, at: int, name: str, given: Sequence[str], *, own: bool = False, maybe: bool = True) -> None:
@@ -786,7 +841,8 @@ class HeldValues:
 
     def with_elements(self, word: str) -> str:
         """`word` with each use of an array's element written out: the one picked for this round (each_value), else
-        the one its number names. Another stays as written."""
+        the one its number names. Another stays as written. Positional parameters first, where they are followed."""
+        word = self.with_positions(word)
         if "[" not in word:
             return word
 
@@ -1003,6 +1059,14 @@ class HeldValues:
         if not bare:
             return
         head = os.path.basename(bare[0])
+        if self.follows:
+            if head in ("set", "shift"):
+                return self._moved_words(head, bare[1:])
+            if head == "for" and self.positional is not None:
+                if len(bare) == 2:
+                    return self.hold(at, bare[1], self.positional, maybe=False)
+                bare = [*bare[:3], *(each for word in bare[3:] for each in
+                                     (self.positional if word in ("$@", "$*") else [self.with_positions(word)]))]
         if ended_by == "(" and bare[-1].endswith("=") and NAME.fullmatch(name := bare[-1].rstrip("+=")):
             self.writing(at, name)
             self.values.pop(name, None)
@@ -1049,6 +1113,39 @@ class HeldValues:
         else:
             self._assigned(at, bare)
 
+    def _moved_words(self, head: str, arguments: list[str]) -> None:
+        """Hold the words `set` gives the shell, or those a `shift` leaves."""
+        if head == "shift":
+            count = int(arguments[0]) if arguments[:1] and arguments[0].isdigit() else 1
+            if self.positional is not None:
+                self.positional = self.positional[count:]
+            return
+        if "--" in arguments:
+            given = arguments[arguments.index("--") + 1:]
+        elif arguments and not arguments[0].startswith(("-", "+")):
+            given = arguments
+        else:
+            return      # options alone
+        words: list[str] = []
+        for word in given:
+            if word in ("$@", "$*") and self.positional is not None:
+                words += self.positional
+            else:
+                words.append(next(iter(self.written_out(self.with_elements(word))), word))
+        self.positional = words
+
+    def with_positions(self, word: str) -> str:
+        """`word` with each positional parameter `set` gave written out. One past the words stays as written: an
+        empty one would turn `$2/x` into `/x`."""
+        if self.positional is None or "$" not in word:
+            return word
+
+        def position(found: re.Match) -> str:
+            if number := found[1] or found[2]:
+                return self.positional[int(number) - 1] if int(number) <= len(self.positional) else found[0]
+            return " ".join(self.positional)
+        return POSITION.sub(position, word)
+
     def listed(self, at: int) -> None:
         """Hold the elements of the array the command `at` opens (`name=(`), and nothing else: what `$name` reads as
         stays."""
@@ -1058,7 +1155,14 @@ class HeldValues:
             return
         name = bare[-1].rstrip("=")
         if NAME.fullmatch(name) and (literal := self._literals.get(name)):
-            self.arrays[name] = [filled for word in literal.pop(0) for filled in self.written_out(word)]
+            elements: list[str] = []
+            for word in literal.pop(0):
+                if self.follows and (part := SLICED.fullmatch(word)):       # a slice of itself: as it was before
+                    sliced = self._replaced.get(part[1], []) if part[1] == name else self.arrays.get(part[1], [])
+                    elements += sliced[int(part[2] or 0):]
+                else:
+                    elements += self.written_out(word)
+            self.arrays[name] = elements
 
     def _assigned(self, at: int, words: list[str]) -> None:
         declares = words[0] in DECLARING
