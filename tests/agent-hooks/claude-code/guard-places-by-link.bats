@@ -93,16 +93,12 @@ passed() { [ "${status}" -eq 0 ] && [ -z "${output}" ] || { echo "not passed: ${
              "ln -s ${AREA_GUARD_STATE} ${H}/zz && echo '{}' > ${H}/zz/s1.json" \
              "ln -s state zz && touch ./zz/s9.json" "ln -s state zz && touch \$PWD/zz/s9.json" \
              "ln -s state zz && touch ../home/zz/s9.json" "mkdir d && ln -s ../state d/ && touch d/state/s9.json" \
-             "ln -sfn state el && touch el/s9.json"; do
-        at=$((at + 1))
-        bash_in "${H}" "${c}" "t${at}"
-        denied || { echo "not refused: ${c}"; wrong=1; }
-    done
-    for c in "ln -s state zz && cat zz/s1.json" "ln -s state zz && rm zz" \
+             "ln -sfn state el && touch el/s9.json" \
+             "ln -s state zz && cat zz/s1.json" "ln -s state zz && rm zz" \
              "cd scratch && ln -s ../state zz && cd .. && touch zz/s9.json"; do
         at=$((at + 1))
         bash_in "${H}" "${c}" "t${at}"
-        passed || wrong=1
+        denied || { echo "not refused: ${c}"; wrong=1; }
     done
     [ "${wrong}" -eq 0 ]
 }

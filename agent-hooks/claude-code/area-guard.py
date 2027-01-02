@@ -11652,6 +11652,10 @@ def claude_settings_refusal(tool: str, args: dict, cwd: str) -> str | None:
     return None
 
 
+#: What linked_reach says of a place a password, a key or a token is kept in.
+LINKED_SIGN_IN = "a file that keeps a password, a key or a token"
+
+
 def linked_reach(target: Path, transcript: str | None, marks: set[str], owner: bool) -> str | None:
     """What a link to `target` would let a later write reach that the agent may not write, or None: `target` is such
     a place, lies in one, or is a folder over one, as far up as the root. A write names the place below the link,
@@ -11666,7 +11670,7 @@ def linked_reach(target: Path, transcript: str | None, marks: set[str], owner: b
     if credentials.credential_file(target, home, own=owner) \
             or any(holds(target, home.joinpath(*itertools.takewhile(lambda part: "*" not in part, each.split("/"))))
                    for each in signs_in):
-        return "a file that keeps a password, a key or a token"
+        return LINKED_SIGN_IN
     run_from = [*installed_hooks(), real(STATE), real(guard_places.word_tables_folder())]
     # a tier's boundary.txt is kept by where it lies, there or not: a tier, or a folder that holds tiers
     agents = guard_places.agents_folder()
@@ -11697,9 +11701,10 @@ def kept_link_refusal(command: str, cwd: str, transcript: str | None, marks: set
     # read again without the guard's own programs, only where something was found
     by_line = named_with_links(command, cwd, deployed_code=False, distribution_code=False)[1]
     if found := next(((path, what) for path, what in reached if path in by_line), None):
+        instead = "Hand the program that place by an environment variable or a setting" \
+            if found[1] == LINKED_SIGN_IN else "Link the file or folder you need, not one that holds such a place"
         return (f"area-guard: an agent does not make a link to {found[0]}: it leads to {found[1]}, and a write "
-                f"through the link is judged before the link is there, in this command or a later one. Link the "
-                f"file or folder you need, not one that holds such a place")
+                f"through the link is judged before the link is there, in this command or a later one. {instead}")
     return None
 
 
