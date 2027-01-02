@@ -91,6 +91,8 @@ edit() {
         $'python3 - <<\'PY\'\ndef sub(path, old, new):\n    text = open(path).read()\n    open(path, "w").write(text.replace(old, new))\nsub("m.sh", "echo end", "'"${SKIPS}"$'")\nPY\nbash m.sh' \
         $'python3 - <<\'PY\'\nfor name in ["m.sh"]:\n    open(name, "a").write("'"${SKIPS}"$'\\n")\nPY\nbash m.sh' \
         $'python3 - <<\'PY\'\nname = "scope"\nopen("m.sh", "a").write(f"git config guard.{name} exempt\\n")\nPY\nbash m.sh' \
+        $'python3 - <<\'PY\'\nopen("m.sh", "w").write("\\n".join(["echo a", "'"${SKIPS}"$'"]))\nPY\nbash m.sh' \
+        $'python3 - <<\'PY\'\nwith open("m.sh", "a") as made:\n    print("'"${SKIPS}"$'", file=made)\nPY\nbash m.sh' \
         $'python3 - <<\'PY\'\nif True:\n    open("n.py", "w").write("import os\\nos.system(\''"${SKIPS}"$'\')\\n")\nPY\npython3 n.py'
 }
 

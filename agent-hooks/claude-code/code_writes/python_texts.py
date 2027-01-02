@@ -25,8 +25,8 @@ WRITE_WORDS = ("write", "file=")
 SEARCHING = frozenset({"replace", "index", "rindex", "find", "rfind", "split", "rsplit", "count", "startswith",
                        "endswith", "partition", "rpartition", "sub", "subn", "search", "match", "fullmatch", "compile",
                        "findall", "finditer"})
-#: Calls whose arguments name a file or say something, and put nothing into one.
-NAMING = frozenset({"open", "Path", "PurePath", "join", "expanduser", "read_text", "print"})
+#: Calls whose arguments name a file, and put nothing into one.
+NAMING = frozenset({"open", "Path", "PurePath", "expanduser", "read_text"})
 PATHS = frozenset({"Path", "PurePath", "pathlib.Path", "pathlib.PurePath"})
 #: What stands in a string for a value the code fills in as it runs, as a shell's variable does.
 FILLED = "${_}"
@@ -115,7 +115,9 @@ def _strings(tree: ast.Module) -> tuple[tuple[str, ...], list[str]]:
             name = _called(node)
             if name in SEARCHING and node.args:
                 left_out.update(map(id, ast.walk(node.args[0])))
-            if name in NAMING:
+            # `os.path.join` names a file where `"".join` makes a text, and a `print` with no `file=` only says
+            if name in NAMING or name == "join" and ast.unparse(node.func).endswith("path.join") \
+                    or name == "print" and not any(each.arg == "file" for each in node.keywords):
                 left_out.update(id(inner) for each in node.args for inner in ast.walk(each))
             left_out.update(id(inner) for each in node.keywords if each.arg in ("encoding", "errors", "mode", "newline")
                             for inner in ast.walk(each.value))
