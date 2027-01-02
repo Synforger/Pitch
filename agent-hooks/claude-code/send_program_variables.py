@@ -20,8 +20,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
 from calls.shell_assignments import Step, steps  # noqa: E402
-from later import later_pattern  # noqa: E402
+from later import later_part, later_pattern  # noqa: E402
 from programs import registry  # noqa: E402
+
+# The reader of a gh call's words, gh-guard's own.
+sys.path.append(str(Path(__file__).resolve().parents[2] / "gh-shim" / "_internal"))
+call_words = later_part("call_words")
 
 #: The variables whose value is another git, another program git connects with, or another way to reach the remote.
 NAMES = frozenset({
@@ -96,13 +100,12 @@ def subcommand(words: list[str]) -> tuple[str, list[str]]:
 
 
 def gh_sends(args: list[str]) -> bool:
-    """Whether the words after `gh` send: `api` with a body or a method, else a subcommand that is none of the reading
-    ones (programs/gh.toml)."""
-    rest = [a for a in args if not a.startswith("-")]
-    if rest[:1] == ["api"]:   # GET by default; it sends only with a body or a method
-        return any(re.match(r"-[XfF]|--(method|field|raw-field|input)(=|$)", a) for a in args)
-    reading = registry.words_of("gh", "sends", "except_subcommands")
-    return len(rest) >= 2 and rest[0] != "search" and rest[1] not in reading
+    """Whether the words after `gh` send, as gh-guard reads them (gh-shim/_internal/call_words.py), with the
+    reading subcommands of programs/gh.toml. A command with no verb (`gh auth`, `gh --version`) is no send here."""
+    words = [a for a in args if not a.startswith("-")]
+    if words[:1] != ["api"] and len(words) < 2:
+        return False
+    return not call_words.only_reads(args, registry.words_of("gh", "sends", "except_subcommands"))
 
 
 def swapping_settings(words: list[str], pattern=SWAPPING_SETTING) -> Iterator[tuple[str, str]]:
