@@ -2553,6 +2553,7 @@ def said(command: str, cwd: str, depth: int = 0) -> Iterator[Said]:
         if rest:
             standing.move(tool, rest[1:])
         held.read(index)
+        unspell_sourced(held, rest, standing.here)
         if rest:
             held.called(index, rest[0])
         held.end(index)
@@ -4149,15 +4150,20 @@ def text_of(name: str, folder: str) -> str | None:
         return None
 
 
-def unspell_sourced(held: HeldValues, words: Sequence[str], folder: str) -> None:
+def unspell_sourced(held: HeldValues, words: Sequence[str], folder: str, depth: int = 0) -> None:
     """After a `.` or `source` of `words`: a name the file sets may hold what the line does not spell, so it holds
-    its own spelling beside the value held before, and a reader sees both. A file that cannot be read may set any."""
+    its own spelling beside the value held before, and a reader sees both. A file that cannot be read may set any.
+    What the file spells a name to be, as it stands or as the line writes it, is held as well."""
     if len(words) < 2 or os.path.basename(words[0]) not in (".", "source"):
         return
     text = text_of(words[1], folder)
     names = None if text is None else names_set(text)
     for name in held.values if names is None else names & held.values.keys():
         held.also[name] = tuple(dict.fromkeys((*held.also.get(name, ()), f"${name}")))
+    if (read := calls.texts.text(words[1], folder, calls.line.current(), True)) is not None:
+        held.sourced(spell_home(read))
+        for name in SOURCED_FILE.findall(read) if depth < NESTED else []:      # a file it reads in itself, in turn
+            unspell_sourced(held, [".", name], folder, depth + 1)
 
 
 def set_from(name: str, texts: Sequence[str], seen: set[str]) -> list[str]:

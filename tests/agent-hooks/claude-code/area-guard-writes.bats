@@ -1808,3 +1808,16 @@ each_in() {
         denied || { echo "not marked: ${command}"; return 1; }
     done
 }
+
+@test "area-guard: a value a sourced file spells is judged where a write, a cd or a removal uses the name" {
+    local work="${H}/work"
+    mkdir -p "${work}"
+    printf 'P=%s\nD=%s\n' "${PERSONAL}/f.txt" "${PERSONAL}" > "${work}/x.sh"
+    printf '. ./x.sh\n' > "${work}/y.sh"
+    printf 'X=hello\nexport X\n' > "${work}/env.sh"
+    read_case
+    each_in "${work}" denied 'P=mine; . ./x.sh; echo y > "$P"' '. ./x.sh; cp a "${P}"' 'source ./y.sh; echo y > "$P"' \
+        'D=mine; . ./x.sh; cd "$D"; echo y > f.txt' '. ./x.sh; rm -rf "$D"/f.txt' \
+        "printf 'R=%s\\n' ${PERSONAL}/f.txt > v.sh; . ./v.sh; echo y > \"\$R\""
+    each_in "${work}" passed '. ./env.sh; echo "$X" > out.txt' '. ./x.sh; ls' '. ./x.sh; P=o.txt; echo y > "$P"'
+}

@@ -866,6 +866,17 @@ class HeldValues:
                 given = [each for _ in self.each_value([value]) for each in self.written_out(value.strip("\"'"))]
                 self._beside(name, list(dict.fromkeys(given)))
 
+    def sourced(self, text: str) -> None:
+        """Hold each value a file the shell reads in itself spells a name to be: what the name holds from here on,
+        beside what it held. A value the file does not spell out is told by nothing."""
+        for step in steps(text):
+            name, equals, value = step.word.partition("=")
+            if step.kind == "set" and equals and value and name.isidentifier() and not RUNTIME.search(value):
+                before = self.values.get(name)
+                self.values[name] = value
+                if before is not None:
+                    self._beside(name, [before])
+
     def called(self, at: int, program: str) -> None:
         """A call of a function of the line sets what its body set."""
         made, also, gone = self._functions.get(program, ({}, {}, set()))
