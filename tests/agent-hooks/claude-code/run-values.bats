@@ -136,6 +136,9 @@ WAYS = {
     "a partial called later": f"import functools\n{WORK}go = functools.partial(work)\ngo(cmds)\n",
     "an object that keeps it": f"{WORK}class Keeps:\n    def __init__(self, run):\n        self.run = run\n"
                                "    def go(self, cmds):\n        self.run(cmds)\nKeeps(work).go(cmds)\n",
+    "a def got by its name": f"{WORK}globals()['work'](cmds)\n",
+    "a method got by its name": f"class Runs:\n    def work(self, cmds):\n    {RUN_ALL}cmds = [{LINE}]\n"
+                                "getattr(Runs(), 'work')(cmds)\n",
     "twelve defs in a row": f"{WORK}" + "".join(f"def go{n}(cmds):\n    {f'go{n - 1}' if n else 'work'}(cmds)\n"
                                                for n in range(12)) + f"go11([{LINE}])\n",
     "global": f"def choose():\n    global run\n    run = subprocess.run\ndef go():\n    list(map(run, [{LINE}]))\n",

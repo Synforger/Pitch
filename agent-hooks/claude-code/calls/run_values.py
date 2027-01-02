@@ -493,6 +493,9 @@ class _Values:
                  and all(isinstance(target, ast.Name) for target in node.targets)}
         kept = {function for node in nodes if id(node) not in told and isinstance(getattr(node, "ctx", None), ast.Load | None)
                 for function in self._functions(node)}
+        # a name written as a string may get the function (`getattr(x, "go")`, `globals()["go"]`)
+        written = {node.value for node in nodes if isinstance(node, ast.Constant) and isinstance(node.value, str)}
+        kept |= {each for each in self._takers if (each.name if isinstance(each, Variable) else each) in written}
         return beside, kept
 
     def _runs_at_once(self, call: ast.Call) -> bool:
