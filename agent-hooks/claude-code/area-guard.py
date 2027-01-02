@@ -8224,6 +8224,7 @@ def sets_unread(name: str, command: str) -> bool:
         and (step.handed or step.removes or step.word.endswith(f"={shell_assignments.UNREAD_VALUE}")) for step in told)
 
 
+@functools.lru_cache(maxsize=None)
 def may_be_set_anew(name: str, command: str) -> bool:
     """Whether the value `command` gives `name` may not be the one it holds later: something behind the first may
     set it anew, or one of them stands in a block."""
