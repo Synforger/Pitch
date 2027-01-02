@@ -4655,8 +4655,10 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
             if one(words, stdin, files, index, fed_to=True):
                 own = True
                 break
-        if not own or ended_by == "(":      # `a=(` is taken for an assignment: its elements are held here
-            held.read(index)        # the variable of a `for`, the names `read` takes, an array
+        if not own:
+            held.read(index)        # the variable of a `for`, the names `read` takes
+        else:
+            held.listed(index)      # `a=(` is taken for an assignment: its elements are held here
         held.defaulted(index)
         if rest:
             held.called(index, rest[0])

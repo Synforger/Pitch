@@ -989,11 +989,9 @@ class HeldValues:
             return
         head = os.path.basename(bare[0])
         if ended_by == "(" and bare[-1].endswith("=") and NAME.fullmatch(name := bare[-1].rstrip("+=")):
-            listed = self._literals.get(name)
             self.writing(at, name)
             self.values.pop(name, None)
-            if listed and not bare[-1].endswith("+="):
-                self.arrays[name] = [filled for word in listed.pop(0) for filled in self.written_out(word)]
+            self.listed(at)
         elif head in LOOPS and len(bare) > 2 and bare[2] == "in":
             items: list[str] = []
             runs: list[list[str]] = []
@@ -1035,6 +1033,17 @@ class HeldValues:
                     self.hold(at, name, [], maybe=False)
         else:
             self._assigned(at, bare)
+
+    def listed(self, at: int) -> None:
+        """Hold the elements of the array the command `at` opens (`name=(`), and nothing else: what `$name` reads as
+        stays."""
+        words, _, _, ended_by = self.commands[at]
+        bare = _bare(words)
+        if ended_by != "(" or not bare or not bare[-1].endswith("=") or bare[-1].endswith("+="):
+            return
+        name = bare[-1].rstrip("=")
+        if NAME.fullmatch(name) and (literal := self._literals.get(name)):
+            self.arrays[name] = [filled for word in literal.pop(0) for filled in self.written_out(word)]
 
     def _assigned(self, at: int, words: list[str]) -> None:
         declares = words[0] in DECLARING
