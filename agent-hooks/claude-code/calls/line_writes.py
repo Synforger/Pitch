@@ -61,6 +61,7 @@ from calls.languages import SHELL, language_of
 from calls.shell_assignments import BEFORE_COMMAND
 from calls.source import Source
 from destination_words import HERE_SPELLED
+from path_forms import real_path
 from programs import registry
 from shell_commands import ASSIGNMENT, PIPES, RUNTIME, VARIABLE, WRITES, Word, _tokens, program_of
 from shell_lines import HEREDOC
@@ -747,7 +748,7 @@ def _real(name: str, here: str, values: dict[str, str]) -> str | None:
     if filled is None or "\0" in filled or (isinstance(name, Word) and name.globs):
         return None
     filled = os.path.expanduser(filled)
-    return os.path.realpath(filled if os.path.isabs(filled) else os.path.join(here, filled))
+    return real_path(filled if os.path.isabs(filled) else os.path.join(here, filled))
 
 
 class _Place:
@@ -757,7 +758,7 @@ class _Place:
     other readers do."""
 
     def __init__(self, cwd: str, line: str) -> None:
-        self.here = self.previous = os.path.realpath(cwd)
+        self.here = self.previous = real_path(cwd)
         self.lost = False       # whether a `cd` went to a folder only known as the command runs
         self.removed: list[str] = []        # what the line has taken away so far (note_taken)
         self._line = line
@@ -781,7 +782,7 @@ class _Place:
                 self._moves[str(target)] += 1
                 if searched == cdpath.UNREAD:
                     searched = None
-                new = os.path.realpath(os.path.join(self.here, os.path.expanduser(searched or target or "~")))
+                new = real_path(os.path.join(self.here, os.path.expanduser(searched or target or "~")))
             self.previous, self.here = self.here, new
             return True
         if program == "popd":
