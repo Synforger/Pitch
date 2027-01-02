@@ -252,3 +252,14 @@ change() {
     [ "$status" -ne 0 ]
     [[ "$output" == *"tiers/beta/more.md lies in the work folder"* ]]
 }
+
+@test "staged places: what reads the commit's command is loaded only where a staged path is looked up in it" {
+    stage tiers/alpha/tiers/one/journal.md
+    PYTHONPROFILEIMPORTTIME=1 run_pre_commit
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"| staged_places"* ]]
+    [[ "$output" != *"commit_command"* ]] || return 1
+    stage tiers/alpha/vision.md
+    PYTHONPROFILEIMPORTTIME=1 run_pre_commit
+    [[ "$output" == *"commit_command"* ]]
+}

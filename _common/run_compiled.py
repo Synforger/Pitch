@@ -6,10 +6,14 @@ some 50 ms of CPU to compile, twice a push. Here the compiled form is kept the w
 __pycache__ beside the source, which lies in the guard's clone where only the guard writes; it is compiled anew
 where the source changed, the Python is another one, or what is kept cannot be read or written.
 
+A caller in Python with work of its own left runs a script in its own interpreter (`ran_here`), which spares it
+the start of a second one.
+
 Only a script inside this guard runs. The entry guard does not read the guard's own programs, so a file from
 anywhere else run through here would run unread.
 
-Called by the git hooks (pre-commit, pre-push) and scanners/words/anon-audit-deep.sh.
+Called by the git hooks (pre-commit through git-hooks/_internal/commit_checks.py, pre-push) and
+scanners/words/anon-audit-deep.sh.
 """
 
 import os
@@ -40,6 +44,23 @@ def run(script: str) -> None:
     module.__builtins__ = __builtins__
     sys.modules["__main__"] = module
     exec(code, module.__dict__)
+
+
+def ran_here(script: str, arguments: list[str]) -> object:
+    """Run `script` with `arguments` as `run` does, and hand back what it exits with (None where it ran to its end).
+    What `run` changes of the interpreter is put back."""
+    before = sys.argv, sys.path[:], sys.modules["__main__"], sys.pycache_prefix
+    sys.argv = [__file__, script, *arguments]
+    # `run` gives the script's folder the first place of the search for imports: it is made here, or the caller's
+    # first folder would be lost to it
+    sys.path.insert(0, os.path.dirname(os.path.realpath(script)))
+    try:
+        run(script)
+    except SystemExit as ended:
+        return ended.code
+    finally:
+        sys.argv, sys.path[:], sys.modules["__main__"], sys.pycache_prefix = before
+    return None
 
 
 if __name__ == "__main__":
