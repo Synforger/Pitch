@@ -27,6 +27,10 @@ here="${0%/*}"
 local_status=0
 dispatcher::run_local_hook "pre-commit" "$@" || local_status=$?
 
+# A commit holds the objects as they are, so the checks read them as they are, as pre-push does: `git replace` only
+# changes what git shows.
+export GIT_NO_REPLACE_OBJECTS=1
+
 # -S: the checks take nothing but Python's own library and the guard's files, and every save waits for the start.
 # The kind and the allowed addresses come through pipes: Python starts while git is asked for them.
 exec python3 -S "$(dispatcher::guard_root)/git-hooks/_internal/commit_checks.py" \

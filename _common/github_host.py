@@ -27,6 +27,7 @@ import functools
 import os
 import re
 
+import judging_git
 import remote_address
 
 WEB_SCHEMES = ("https", "http")
@@ -66,7 +67,7 @@ def has_own_ssh_command(folder: str | None) -> bool:
     if os.environ.get("GIT_SSH_COMMAND") or os.environ.get("GIT_SSH"):
         return True
     import subprocess
-    asked = subprocess.run(["git", "config", "--get", "core.sshCommand"], cwd=folder, stdin=subprocess.DEVNULL,
+    asked = judging_git.run(["config", "--get", "core.sshCommand"], cwd=folder, stdin=subprocess.DEVNULL,
                            capture_output=True, text=True, errors="replace")
     # ends 1 for a setting nobody made: a git that failed has not said there is none
     return asked.returncode not in (0, 1) or bool(asked.stdout.strip())
