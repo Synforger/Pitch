@@ -19,7 +19,7 @@ checks started. An answer is taken no longer than one of GitHub is.
 
 Anything that cannot be read, or is not the same, sends the push to the checks. Only a pass is kept, and only one
 this program saw: it has no way to write an answer for a run it did not make. Answers lie under the marks of the
-platform root (looked_files.gate_folder), where an agent cannot write one; a guard installed any other way keeps
+platform root (guard_places.installed_marks), where an agent cannot write one; a guard installed any other way keeps
 none.
 
     push_memory.py <remote> <url>      ref lines on stdin; what the checks say goes to descriptor 3
@@ -30,20 +30,19 @@ GUARD_PUSH_KEEP_NOW=1 keeps the answer before this program ends, for a caller th
 
 from __future__ import annotations
 
+# A push with no answer kept starts its checks as soon as what has to be taken before them is: what only a later
+# step needs is imported where that step starts.
 import hashlib
-import importlib.util
 import json
 import os
 import subprocess
 import sys
-import threading
 import time
 from pathlib import Path
 
 GUARD = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(GUARD / "_common"), str(GUARD / "agent-hooks/claude-code")]
 import guard_places  # noqa: E402
-import looked_files  # noqa: E402
 
 #: The folders of the guard whose code a push runs or reads.
 CODE = ("_common", "agent-hooks", "git-hooks", "scanners")
@@ -114,12 +113,13 @@ def guard_folders() -> list[Path]:
 
 
 def kept_folder() -> Path | None:
-    gate = looked_files.gate_folder()
-    return gate.parent / "pushes" if gate else None
+    marks = guard_places.installed_marks()
+    return marks / "pushes" if marks else None
 
 
 def corpus():
     """corpus-scan.py, loaded from its path: its name is one no import takes."""
+    import importlib.util
     spec = importlib.util.spec_from_file_location("corpus_scan", GUARD / "scanners/corpus/corpus-scan.py")
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
@@ -185,6 +185,7 @@ def mark_of(push: list[str], scan) -> tuple[str, Stamps]:
 
     The mark is written in decimal digits: sixty-four hex letters beside a name are what the key scan of the
     looks after a call takes for a key."""
+    import looked_files
     files = Stamps()
     git = repository(files)
     for folder in guard_folders():
@@ -263,6 +264,7 @@ def private_unchanged(scan, since: int) -> None:
 def beside(function, *arguments):
     """Start function(*arguments) beside this thread. The call of what is returned waits for it to end and raises
     what it raised."""
+    import threading
     raised: list[BaseException] = []
 
     def run() -> None:

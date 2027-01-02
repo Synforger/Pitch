@@ -288,11 +288,8 @@ def _rewrite(store: Path, size: int) -> None:
 def gate_folder() -> Path | None:
     """Where what a git hook takes is kept: under the marks of the platform root this guard is installed in
     (`<root>/tools/<name>/`), or None for a guard that lies anywhere else."""
-    checkout = HERE.parents[1]
-    root = checkout.parent.parent
-    if checkout.parent.name != "tools" or not (root / "config/guard").is_dir():
-        return None
-    return root / "state/guard/marks" / FOLDER
+    marks = guard_places.installed_marks()
+    return marks / FOLDER if marks else None
 
 
 def blob_id(opened: BinaryIO, size: int) -> str:

@@ -74,7 +74,8 @@ checks_alone="${3:-}"
 unkept() { [ "${checks_alone}" != "--checks" ] || printf 'unkept\n' >&9; }
 
 # The checks in Python are run through _common/run_compiled.py, which compiles each of them once.
-compiled="$(dispatcher::guard_root)/_common/run_compiled.py"
+guard="$(dispatcher::guard_root)"
+compiled="${guard}/_common/run_compiled.py"
 
 # A push to a repository whose `repo:` line in destinations.txt says `order` must not rewrite a default branch.
 # area-guard.py holds the forces and deletions written on the command line; this
@@ -82,13 +83,13 @@ compiled="$(dispatcher::guard_root)/_common/run_compiled.py"
 # ref (_internal/force_push.py). It holds every push: a shell can drop any variable that would tell an
 # agent's push from a person's. A person who means the rewrite or the deletion pushes with --no-verify.
 if [ -n "${ref_lines}" ]; then
-    force_scan="$(dispatcher::locate_scanner "corpus-scan.py" || true)"
-    if [ -z "${force_scan}" ] || ! force_order="$(python3 "${compiled}" "${force_scan}" --force-order --dest "${2:-}")"; then
+    force_scan="${guard}/scanners/corpus/corpus-scan.py"
+    if [ ! -f "${force_scan}" ] || ! force_order="$(python3 "${compiled}" "${force_scan}" --force-order --dest "${2:-}")"; then
         printf '[pre-push] corpus-scan.py could not say whether this push may rewrite history — refusing the push\n' >&2
         exit 1
     fi
     if [ "${force_order}" = "order" ]; then
-        printf '%s\n' "${ref_lines}" | python3 "$(dispatcher::guard_root)/git-hooks/_internal/force_push.py" check "${2:-}" || exit 1
+        printf '%s\n' "${ref_lines}" | python3 "${guard}/git-hooks/_internal/force_push.py" check "${2:-}" || exit 1
     fi
 fi
 
@@ -229,7 +230,8 @@ refused_protected() {
 # the allowed identities and GitHub's bot accounts.
 outgoing_ids() {
     local ids
-    ids="$(GUARD_DEST_KIN="${kin_env}" python3 "${compiled}" "${dest_tool}" addresses "${dest_known}" "${push_url:-${remote_name}}" "${revs[@]}")" || return 1
+    # Not through run_compiled.py: tests/git-hooks/hooks.bats holds this call as it is written here.
+    ids="$(GUARD_DEST_KIN="${kin_env}" python3 "${dest_tool}" addresses "${dest_known}" "${push_url:-${remote_name}}" "${revs[@]}")" || return 1
     printf '%s\n' "${ids}" | grep -v '^$' \
         | grep -Fxvf <(printf '%s\n' "${allowed_emails}") \
         | grep -Ev "$(dispatcher::history_identity_exempt_re)" || true
