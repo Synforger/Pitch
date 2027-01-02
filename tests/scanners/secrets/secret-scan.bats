@@ -810,3 +810,30 @@ PY
     run python3 "${SCAN}" locked.zip broken.zip many.zip
     [ "$status" -eq 0 ] && [ -z "${output}" ] || { echo "${status} ${output}"; return 1; }
 }
+
+@test "secret-scan: the staged lines and the place of a merge's head are asked of git at once" {
+    git init -q "${BATS_TEST_TMPDIR}/asked-repo"
+    cd "${BATS_TEST_TMPDIR}/asked-repo" || return 1
+    echo "a plain line" > plain.txt
+    git add plain.txt
+    mkdir -p "${BATS_TEST_TMPDIR}/slow"
+    cat > "${BATS_TEST_TMPDIR}/slow/git" <<STUB
+#!/bin/bash
+case " \$* " in
+    *" diff --cached "*) : > "${BATS_TEST_TMPDIR}/slow/diff" ;;
+    *" --git-path MERGE_HEAD "*) : > "${BATS_TEST_TMPDIR}/slow/head" ;;
+    *) exec "$(command -v git)" "\$@" ;;
+esac
+for _ in \$(seq 100); do
+    [ -e "${BATS_TEST_TMPDIR}/slow/diff" ] && [ -e "${BATS_TEST_TMPDIR}/slow/head" ] && exec "$(command -v git)" "\$@"
+    sleep 0.02
+done
+echo alone >> "${BATS_TEST_TMPDIR}/slow/alone"
+exec "$(command -v git)" "\$@"
+STUB
+    chmod +x "${BATS_TEST_TMPDIR}/slow/git"
+    PATH="${BATS_TEST_TMPDIR}/slow:${PATH}" run python3 "${SCAN}" --staged
+    [ "$status" -eq 0 ]
+    [ -e "${BATS_TEST_TMPDIR}/slow/diff" ]
+    [ ! -e "${BATS_TEST_TMPDIR}/slow/alone" ]
+}

@@ -446,3 +446,130 @@ failing_settings() {
     message_stops "docs: the plan of zebrafish"
     [[ "${output}" == *"git config ended with 128"* ]]
 }
+
+# stub_corpus — the installed copy's private-document scan is one that says which process it ran in, and ends as
+# STUB_ENDS tells it; the repository is one whose commits only that scan reads.
+stub_corpus() {
+    git config guard.scope corpus
+    cat > "${GUARD}/scanners/corpus/corpus-scan.py" <<'PY'
+import os
+import sys
+
+with open(os.environ["SCAN_LOG"] + ".corpus", "w") as ran:
+    ran.write(str(os.getpid()))
+ends = os.environ.get("STUB_ENDS", "")
+if ends == "raise":
+    raise RuntimeError("the scan broke")
+if ends == "words":
+    sys.exit("the scan said why")
+if ends:
+    sys.exit(int(ends))
+PY
+}
+
+@test "commit-checks: the private-document scan runs in the commit's own process, not in a python of its own" {
+    stub_corpus
+    stage a.txt "a plain line"
+    bash -c 'echo $$ > "$1.hook" && exec bash "$2"' _ "${SCAN_LOG}" "${GUARD}/git-hooks/pre-commit"
+    [ "$(cat "${SCAN_LOG}.corpus")" = "$(cat "${SCAN_LOG}.hook")" ]
+}
+
+@test "commit-checks: every way the private-document scan can end refuses the commit but a clean one" {
+    stub_corpus
+    stage a.txt "a plain line"
+    local ends
+    for ends in 1 2 raise words; do
+        STUB_ENDS="${ends}" stops || return 1
+    done
+    [[ "${output}" == *"the scan said why"* ]]
+    STUB_ENDS=0 passes
+    passes
+}
+
+@test "commit-checks: the python of a commit and of its message loads nothing of the machine's site" {
+    mkdir -p "${BATS_TEST_TMPDIR}/site"
+    cat > "${BATS_TEST_TMPDIR}/site/sitecustomize.py" <<'PY'
+import os
+import sys
+
+program = os.path.basename(next((word for word in sys.orig_argv[1:] if word.endswith(".py")), ""))
+if program in ("commit_checks.py", "message_checks.py"):
+    with open(os.environ["SCAN_LOG"] + ".site", "a") as ran:
+        ran.write(program + "\n")
+PY
+    stage a.txt "a plain line"
+    PYTHONPATH="${BATS_TEST_TMPDIR}/site" passes
+    PYTHONPATH="${BATS_TEST_TMPDIR}/site" message_passes "docs: a plain line"
+    [ ! -e "${SCAN_LOG}.site" ] || { cat "${SCAN_LOG}.site"; return 1; }
+}
+
+@test "commit-checks: git is asked for replaced objects while the other checks run, ahead of the word scan" {
+    stage a.txt "a plain line"
+    printf '#!/bin/sh\necho "$*" >> "%s.git"\nexec "%s" "$@"\n' "${SCAN_LOG}" "$(command -v git)" \
+        > "${BATS_TEST_TMPDIR}/bin/git"
+    chmod +x "${BATS_TEST_TMPDIR}/bin/git"
+    passes
+    local asked added
+    asked="$(grep -n 'refs/replace/' "${SCAN_LOG}.git" | head -1 | cut -d: -f1)"
+    added="$(grep -n 'diff --cached --text' "${SCAN_LOG}.git" | head -1 | cut -d: -f1)"
+    [ "${asked}" -lt "${added}" ] || { cat "${SCAN_LOG}.git"; return 1; }
+}
+
+@test "commit-checks: the repository's kind and the allowed addresses are asked of git at once" {
+    mkdir -p "${BATS_TEST_TMPDIR}/slow"
+    cat > "${BATS_TEST_TMPDIR}/slow/git" <<STUB
+#!/bin/bash
+case " \$* " in
+    *exemptprefix*) : > "${BATS_TEST_TMPDIR}/slow/kind" ;;
+    *" guard.allowedEmails "*) : > "${BATS_TEST_TMPDIR}/slow/allowed" ;;
+    *) exec "$(command -v git)" "\$@" ;;
+esac
+for _ in \$(seq 100); do
+    [ -e "${BATS_TEST_TMPDIR}/slow/kind" ] && [ -e "${BATS_TEST_TMPDIR}/slow/allowed" ] &&
+        exec "$(command -v git)" "\$@"
+    sleep 0.02
+done
+echo alone >> "${BATS_TEST_TMPDIR}/slow/alone"
+exec "$(command -v git)" "\$@"
+STUB
+    chmod +x "${BATS_TEST_TMPDIR}/slow/git"
+    stage a.txt "a plain line"
+    PATH="${BATS_TEST_TMPDIR}/slow:${PATH}" passes
+    [ -e "${BATS_TEST_TMPDIR}/slow/kind" ]
+    [ ! -e "${BATS_TEST_TMPDIR}/slow/alone" ]
+}
+
+@test "commit-checks: a commit and a message whose shell told no kind are refused" {
+    stage a.txt "a plain line"
+    printf 'docs: a plain line\n' > "${BATS_TEST_TMPDIR}/COMMIT_EDITMSG"
+    local kind
+    for kind in "" "a plain word"; do
+        printf '%s' "${kind}" > "${BATS_TEST_TMPDIR}/kind"
+        run python3 "${GUARD}/git-hooks/_internal/commit_checks.py" "${BATS_TEST_TMPDIR}/kind" 0 /dev/null "${PWD}"
+        [ "${status}" -eq 1 ] || { echo "commit, ${kind}: ${status} ${output}"; return 1; }
+        [[ "${output}" == *"kind of this repository could not be told"* ]]
+        run python3 "${GUARD}/git-hooks/_internal/message_checks.py" "${BATS_TEST_TMPDIR}/kind" 0 \
+            "${BATS_TEST_TMPDIR}/COMMIT_EDITMSG"
+        [ "${status}" -eq 1 ] || { echo "message, ${kind}: ${status} ${output}"; return 1; }
+        [[ "${output}" == *"kind of this repository could not be told"* ]]
+    done
+}
+
+# The hooks run under whatever `bash` the caller's PATH finds: a git started outside a shell may find the one macOS
+# ships, and the pipes the checks are handed must reach them from it too.
+@test "commit-checks: the bash macOS ships hands the checks what they read through pipes" {
+    [ -x /bin/bash ] || skip "no /bin/bash"
+    stage a.txt "a plain line"
+    run /bin/bash "${GUARD}/git-hooks/pre-commit"
+    [ "${status}" -eq 0 ] || { echo "${output}"; return 1; }
+    printf 'docs: a plain line\n' > "${BATS_TEST_TMPDIR}/COMMIT_EDITMSG"
+    run /bin/bash "${GUARD}/git-hooks/commit-msg" "${BATS_TEST_TMPDIR}/COMMIT_EDITMSG"
+    [ "${status}" -eq 0 ] || { echo "${output}"; return 1; }
+    stage b.txt "contains ${SENTINEL} here"
+    run /bin/bash "${GUARD}/git-hooks/pre-commit"
+    [ "${status}" -eq 1 ] || { echo "status=${status} ${output}"; return 1; }
+    git config user.email stranger@example.com
+    run /bin/bash "${GUARD}/git-hooks/pre-commit"
+    [ "${status}" -eq 1 ]
+    [[ "${output}" == *"identity mismatch"* ]]
+}

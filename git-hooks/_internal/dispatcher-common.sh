@@ -65,10 +65,30 @@ dispatcher_top=""
 # (an alias of ssh's settings, `git@work:Synforger/…`) is read by pr_host.py; anything but its
 # `no` counts as the org, the safe side. No other address starts python.
 dispatcher::is_synforger_url() {
-    local url="${1:-}"
-    printf '%s' "${url}" | grep -Eqi '(github[^/:]*[/:])synforger/' && return 0
-    printf '%s' "${url}" | grep -Eqi '[/:]synforger/' || return 1
+    local url="${1:-}" found=0
+    dispatcher::org_in_url "${url}" || found=$?
+    case "${found}" in
+        0) return 0 ;;
+        1) return 1 ;;
+    esac
     [ "$(python3 "$(dispatcher::guard_root)/git-hooks/_internal/pr_host.py" "${url}" synforger)" != "no" ]
+}
+
+# Does the URL name the org behind a host spelled `github` (0), in its path alone (2), or not at all (1)?
+# Matched by the shell itself, without case and byte by byte, so that a byte that is no UTF-8 hides nothing:
+# a grep would be two processes at every hook. A function of its own, so that the locale ends with it.
+dispatcher::org_in_url() {
+    local LC_ALL=C url="$1" found=1 was_set=1
+    local on_github='github[^/:]*[/:]synforger/' in_path='[/:]synforger/'
+    shopt -q nocasematch || was_set=0
+    shopt -s nocasematch
+    if [[ "${url}" =~ ${on_github} ]]; then
+        found=0
+    elif [[ "${url}" =~ ${in_path} ]]; then
+        found=2
+    fi
+    [ "${was_set}" -eq 1 ] || shopt -u nocasematch
+    return "${found}"
 }
 
 # dispatcher::in_agent_folder — true when the repository's working tree lies inside an agent's
@@ -175,20 +195,22 @@ dispatcher::detect_repo_kind() {
 # carries this hook.
 dispatcher::local_hooks_trusted() {
     local hook_name="$1" local_hook="$2"
-    local allowed owners url hook_object origin_objects
+    local allowed
     allowed="$(git config --type=bool --get guard.localHooks 2>/dev/null || true)"
     # what hook_trust.py answers for it whatever the rest is: a commit waits for none of those programs, twice
     [ "${allowed}" != "true" ] || return 0
-    owners="$(git config --get-all guard.hookOwners 2>/dev/null | tr '\n' ',' || true)"
-    url="$(git remote get-url origin 2>/dev/null || true)"
+    # The other questions are put to git as the judging file starts, each read by it from a pipe: put one after
+    # another ahead of it, every hook of a repository its owner makes trusted waits for each in turn.
     # --no-filters: the bytes that run are counted, not what the attributes would turn them back into.
-    hook_object="$(git hash-object --no-filters -- "${local_hook}" 2>/dev/null || true)"
-    origin_objects="$(git for-each-ref --format="%(refname):.githooks/${hook_name}" refs/remotes/origin/ 2>/dev/null \
-        | git cat-file --batch-check='%(objectname)' 2>/dev/null || true)"
-    python3 "$(dispatcher::guard_root)/git-hooks/_internal/hook_trust.py" \
-        --local-hooks "${allowed:-unset}" --repository "$(git rev-parse --show-toplevel 2>/dev/null || true)" \
-        --owners "${owners}" --url "${url}" \
-        --hook-object "${hook_object}" --origin-objects "${origin_objects}"
+    # -S: the judging file takes nothing but Python's own library, and each hook of such a repository waits for it
+    python3 -S "$(dispatcher::guard_root)/git-hooks/_internal/hook_trust.py" \
+        --local-hooks "${allowed:-unset}" \
+        --repository "${dispatcher_top:-$(git rev-parse --show-toplevel 2>/dev/null || true)}" \
+        --owners-from <(git config --get-all guard.hookOwners 2>/dev/null) \
+        --url-from <(git remote get-url origin 2>/dev/null) \
+        --hook-object-from <(git hash-object --no-filters -- "${local_hook}" 2>/dev/null) \
+        --origin-objects-from <(git for-each-ref --format="%(refname):.githooks/${hook_name}" refs/remotes/origin/ \
+            2>/dev/null | git cat-file --batch-check='%(objectname)' 2>/dev/null)
 }
 
 # Run the repo-local hook if it exists and the repository is trusted, then RETURN

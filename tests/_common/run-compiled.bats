@@ -101,3 +101,23 @@ compiled() { python3 "${COPY}/_common/run_compiled.py" "$@"; }
     [ "$status" -eq 0 ]
     [ -z "${output}" ]
 }
+
+@test "run compiled: a script run in the caller's interpreter hands back its exit and leaves the interpreter as it was" {
+    run python3 - "${COPY}/_common" "${PROBE}" <<'PY'
+import sys
+
+sys.path[0] = sys.argv[1]      # as for a script of that folder: the working folder is not searched
+import run_compiled
+
+probe = sys.argv[2]
+before = sys.argv[:], sys.path[:], sys.modules["__main__"], sys.pycache_prefix
+print("ended", run_compiled.ran_here(probe, ["7"]))
+print("ended", run_compiled.ran_here(probe, []))
+print("kept", before == (sys.argv, sys.path, sys.modules["__main__"], sys.pycache_prefix))
+PY
+    [ "$status" -eq 0 ] || { echo "${output}"; return 1; }
+    [[ "${output}" == *"ended 7"*"ended 0"*"kept True"* ]] || { echo "${output}"; return 1; }
+    [[ "${output}" == *"${PROBE}', '7'] __main__"* ]]
+    # the script searches its own folder first, and the caller's folders are all still there
+    [[ "${output}" == *"['${PROBE%/*}', '${COPY}/_common', "* ]] || { echo "${output}"; return 1; }
+}
