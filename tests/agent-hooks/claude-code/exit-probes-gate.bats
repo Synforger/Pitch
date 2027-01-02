@@ -156,10 +156,11 @@ head_of() {
     sent "int main"
 }
 
-@test "gate: a locale of the line's own and a SetEnv go on from a function at its head" {
+# locale_goes_on <machine>...
+locale_goes_on() {
     setup_gate
     local host line
-    for host in demo other; do
+    for host in "$@"; do
         for line in "export LC_X=1; ssh ${host} uptime" "export LC_TERMINAL=iTerm2; ssh ${host} uptime" \
             "bash -c 'ssh -o SetEnv=A=1 ${host} uptime'"; do
             head_of "${line}"
@@ -170,15 +171,32 @@ head_of() {
     done
 }
 
-@test "gate: ... and with a key in such a value nothing goes" {
+@test "gate: a locale of the line's own and a SetEnv go on from a function at its head (1 of 2)" {
+    locale_goes_on demo
+}
+
+@test "gate: a locale of the line's own and a SetEnv go on from a function at its head (2 of 2)" {
+    locale_goes_on other
+}
+
+# keyed_values_kept <machine>...
+keyed_values_kept() {
     setup_gate
     local host
-    for host in demo other; do
+    for host in "$@"; do
         GATE_SHELLS=bash kept_from fresh "export LC_X=${KEY}; ssh ${host} uptime" \
             "export LC_X=\$(cat ${KEYS}/token); ssh ${host} uptime" \
             "export T=\$(cat ${KEYS}/token); bash -c 'ssh -o SetEnv=A=\$T ${host} uptime'" \
             "export T=\$(cat ${KEYS}/token); bash -c 'ssh -o SendEnv=T ${host} uptime'"
     done
+}
+
+@test "gate: ... and with a key in such a value nothing goes (1 of 2)" {
+    keyed_values_kept demo
+}
+
+@test "gate: ... and with a key in such a value nothing goes (2 of 2)" {
+    keyed_values_kept other
 }
 
 @test "gate: a line whose functions cannot be put at its head is not run, and is told why" {
@@ -199,13 +217,22 @@ head_of() {
     done
 }
 
-@test "gate: ... nor one that only comes out there as the line runs" {
+# run_values_kept <machine>...
+run_values_kept() {
     setup_gate
     local host
-    for host in demo other; do
+    for host in "$@"; do
         GATE_SHELLS=bash kept_from fresh "T=\$(cat ${KEYS}/token); ssh \"\$T@${host}\" true" \
             "T=\$(cat ${KEYS}/token); ssh -l \"\$T\" ${host} true" "T=\$(cat ${KEYS}/token); scp a.cpp \"${host}:/tmp/\$T\""
     done
+}
+
+@test "gate: ... nor one that only comes out there as the line runs (1 of 2)" {
+    run_values_kept demo
+}
+
+@test "gate: ... nor one that only comes out there as the line runs (2 of 2)" {
+    run_values_kept other
 }
 
 @test "gate: ... while a name and a path that are none go, and a bare login is stopped by nothing new" {
@@ -739,7 +766,7 @@ RECORDER
     sent "ls"
 }
 
-@test "sftp: one the gate goes ahead of gets its words and input as they are, and ends with its own code" {
+@test "sftp: one the gate goes ahead of gets its words and input as they are, and ends with its own code (1 of 3)" {
     sftp_gate
     RECORDER_ENDS=7 at_gate read "T=/srv; echo \"ls \$T\" | sftp ${OTHER_HOST}"
     [ "${status}" -eq 7 ]
@@ -750,10 +777,18 @@ RECORDER
     sent "pwd"
     at_gate read "python3 -c 'print(\"made as it runs\")' | sftp ${OTHER_HOST}"
     sent "made as it runs"
+}
+
+@test "sftp: one the gate goes ahead of gets its words and input as they are, and ends with its own code (2 of 3)" {
+    sftp_gate
     at_gate read "F=cmds; sftp -b \$F ${OTHER_HOST}"
     sent "sftp [-b] [cmds] [${OTHER_HOST}]"
     at_gate read "sftp -b <(echo ls) ${OTHER_HOST}"
     sent "[-b] [/dev/fd/"
+}
+
+@test "sftp: one the gate goes ahead of gets its words and input as they are, and ends with its own code (3 of 3)" {
+    sftp_gate
     at_gate read "for f in a b; do sftp -b cmds \$f.example.net; done"
     sent "[b.example.net]"
     at_gate read "T=a.cpp; RSYNC_RSH='ssh -o ProxyCommand=\"ssh -W %h:%p jump\"' rsync \$T ${OTHER_HOST}:/tmp/"
