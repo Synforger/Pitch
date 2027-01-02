@@ -2790,6 +2790,11 @@ def first_matches(pattern: str, count: int) -> list[str]:
         return []
 
 
+def matches_in_the_line(pattern: str) -> list[str]:
+    """The first opened_loops.MOST_WORDS files a glob matches, looked for once while a command line is judged."""
+    return calls.once_for_the_line(("matches", pattern), lambda: first_matches(pattern, opened_loops.MOST_WORDS))
+
+
 def glob_paths(name: str) -> list[Path]:
     """The path a name spells and, for a glob, the first GLOB_MATCHES it matches."""
     try:
@@ -3007,14 +3012,25 @@ def rebinds(code: str, name: str) -> bool:
     return calls.once_for_the_line(("rebinds", code, name), lambda: _rebinds(code, name))
 
 
+#: What _commands_outside_heredocs gives for code that cannot be split.
+UNSPLIT = "unsplit"
+
+
+def _commands_outside_heredocs(code: str) -> tuple | str:
+    """The commands of shell code, its heredoc bodies taken out, or UNSPLIT: split once for all the names asked of it."""
+    try:
+        return tuple(stepped_commands(split_heredocs(code)[0]))
+    except ValueError:
+        return UNSPLIT
+
+
 def _rebinds(code: str, name: str) -> bool:
     """rebinds, worked out."""
     word = re.escape(name)
     if re.search(rf"\$\{{{word}:?=", code):
         return True
-    try:
-        commands = list(stepped_commands(split_heredocs(code)[0]))
-    except ValueError:
+    commands = calls.once_for_the_line(("commands outside heredocs", code), lambda: _commands_outside_heredocs(code))
+    if commands is UNSPLIT:
         return True
     expansion = re.compile(rf"\$\{{{word}(?:[^}}]*)\}}|\${word}(?!\w)")
     bare = re.compile(rf"(?<![\w$]){word}(?!\w)")
@@ -5026,7 +5042,7 @@ def matched_calls(made: list[str], typed: Sequence[str], places: Sequence[str],
     for at, word in enumerate(made):
         if word not in typed and GLOB.search(word):
             found = [match for here in places
-                     for match in first_matches(from_folder(word, glob.escape(here)), opened_loops.MOST_WORDS)]
+                     for match in matches_in_the_line(from_folder(word, glob.escape(here)))]
             if found:
                 return [[*made[:at], match, *made[at + 1:]] for match in sorted(set(found))]
     if stood is None:

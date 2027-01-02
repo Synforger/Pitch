@@ -387,9 +387,16 @@ def handed_runs(code: str, words: list[str]) -> list[str]:
     """The command lines that run a file `code` takes from the `words` it is handed (`runpy.run_path(sys.argv[1])`,
     `exec(open(sys.argv[1]).read())`), which it runs only with the words written out: each file named by a word as it
     stands, with the words after it."""
+    return list(_handed_runs(code, tuple(words)))
+
+
+@functools.lru_cache(maxsize=None)
+def _handed_runs(code: str, given: tuple[str, ...]) -> tuple[str, ...]:
+    """handed_runs, read once for the same code and words: a command line asks it again for every reading it is given."""
+    words = list(given)
     named = {word for word in words if word and not _FILLED_IN.search(word)}
     if not named or "argv" not in code and "argparse" not in code:
-        return []
+        return ()
     lines: list[str] = []
     before = set(commands_run(code))
     for shifted in (False, True) if _DROPS_A_WORD.search(code) else (False,):
@@ -400,7 +407,7 @@ def handed_runs(code: str, words: list[str]) -> list[str]:
             continue
         lines += [shlex.join(["python3", file, *words[words.index(file) + 1:]]) for file in files]
         lines += [line for line in commands_run(filled) if line not in before and _starts_one_of(line, named)]
-    return list(dict.fromkeys(lines))
+    return tuple(dict.fromkeys(lines))
 
 
 def _starts_one_of(line: str, named: set[str]) -> bool:

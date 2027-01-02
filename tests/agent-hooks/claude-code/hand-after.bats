@@ -1819,3 +1819,78 @@ shell() {
     after toolu_1 Bash "${OUT}" "${line}"
     [[ "${output}" == *'"block"'* && "${output}" == *"${ACME}/f.txt"* ]]
 }
+
+# old_keys <folder> — 2,000 files below the folder, 40 folders of them, each holding what the key scan's stand-in takes
+# for a key, as a cache of published packages holds example keys.
+old_keys() {
+    python3 - "$1" <<'PY'
+import os
+import sys
+
+for folder in range(40):
+    os.makedirs(f"{sys.argv[1]}/p{folder}")
+    for number in range(50):
+        with open(f"{sys.argv[1]}/p{folder}/f{number}.py", "w") as out:
+            out.write("key=" + "FAKE" + "KEY-old\n")
+PY
+}
+# key_in <file> ... — write such a line into each file.
+key_in() { local file; for file in "$@"; do printf 'key=%s\n' "FAKE""KEY-new" > "${file}"; done; }
+
+@test "hand-after: a walk of the home folder passes over 2,000 files whose attributes alone moved, and tells the rest" {
+    key_scan_stand_in
+    local away="${BATS_TEST_TMPDIR}/away" home_time
+    old_keys "${H}/cache"
+    mkdir -p "${H}/state" "${H}/written" "${H}/moved-file" "${H}/moved-folder" "${H}/rewritten" "${H}/below" \
+        "${H}/named" "${H}/handed" "${away}/folder/deep"
+    key_in "${away}/in.py" "${away}/folder/deep/old.py" "${away}/source.py" "${H}/below/a.py" "${H}/named/a.py" \
+        "${H}/handed/a.py"
+    printf 'nothing here\n' > "${H}/rewritten/a.py"
+    printf 'nothing here\n' > "${H}/held.py"
+    began
+    home_time="$(python3 -c 'import os, sys; print(os.stat(sys.argv[1]).st_mtime_ns)' "${H}")"
+    # the change time alone moves: of the cache, and of files in places the look is led to more narrowly
+    find "${H}/cache" -type f -exec chmod 640 {} +
+    chmod 640 "${H}/below/a.py" "${H}/named/a.py" "${H}/handed/a.py"
+    key_in "${H}/written/new.py"
+    mv "${away}/in.py" "${H}/moved-file/in.py"
+    mv "${away}/folder" "${H}/moved-folder/folder"
+    # written over with its time of writing put back, in a folder that a name was put into
+    touch -r "${H}/rewritten/a.py" "${away}/kept-time"
+    key_in "${H}/rewritten/a.py"
+    touch -r "${away}/kept-time" "${H}/rewritten/a.py"
+    printf 'x\n' > "${H}/rewritten/beside"
+    # written over in place right in home, with the older time of the source: no name moves
+    cp -p "${away}/source.py" "${H}/held.py"
+    [ "${home_time}" = "$(python3 -c 'import os, sys; print(os.stat(sys.argv[1]).st_mtime_ns)' "${H}")" ]
+    expects toolu_1 "[[\"${H}\", true], [\"${H}/below\", true], [\"${H}/handed/a.py\", false]]" ""
+    after toolu_1 Bash "${OUT}" "python3 x.py ${H}/named/a.py"
+    reported
+    told_of "${H}/written/new.py" secret:1
+    told_of "${H}/moved-file/in.py" secret:1
+    told_of "${H}/moved-folder/folder/deep/old.py" secret:1
+    told_of "${H}/rewritten/a.py" secret:1
+    told_of "${H}/held.py" secret:1
+    told_of "${H}/below/a.py" secret:1
+    told_of "${H}/named/a.py" secret:1
+    told_of "${H}/handed/a.py" secret:1
+    [[ "${output}" != *"${H}/cache/"* ]] || { echo "told of the cache: $(grep -o "/cache/" <<< "${output}" | wc -l)"; false; }
+}
+
+@test "hand-after: ... and so does the walk of a folder that holds home which a later look goes on with" {
+    key_scan_stand_in
+    old_keys "${H}/cache"
+    mkdir -p "${H}/state" "${H}/written"
+    export GUARD_HAND_WALK_STEP=100000
+    began
+    find "${H}/cache" -type f -exec chmod 640 {} +
+    key_in "${H}/written/new.py"
+    expects toolu_1 "[[\"${H%/*}\", true]]" ""
+    GUARD_AREA_WALK_LIMIT_S=0 after toolu_1
+    [[ "${output}" == *"was cut off"* ]] || { echo "output=${output}"; false; }
+    began
+    after toolu_2
+    reported
+    told_of "${H}/written/new.py" secret:1
+    [[ "${output}" != *"${H}/cache/"* ]] || { echo "told of the cache: $(grep -o "/cache/" <<< "${output}" | wc -l)"; false; }
+}

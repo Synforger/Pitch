@@ -594,3 +594,24 @@ a_key() {
         passed || { echo "refused: ${c}"; return 1; }
     done
 }
+
+@test "credentials: Python that has a program measure or read a folder of keys through a list is no write of it" {
+    local held="${H}/.gnupg" run
+    mkdir -p "${held}"
+    for run in "['du', '-skx', '${held}']" "['/usr/bin/du', '-d', '1', '${held}']" "['wc', '-l', '${held}/x']" \
+               "['cmp', '${held}/x', '${held}/y']" "['shasum', '-a', '256', '${held}/x']" "['ls', '-la', '${held}']"; do
+        bash_call "python3 -c \"import subprocess; print(subprocess.run(${run}, capture_output=True, text=True).stdout)\""
+        passed || { echo "refused: ${run}: ${output}"; return 1; }
+    done
+    bash_call "python3 - <<'E'
+import glob, os, subprocess
+for p in sorted(glob.glob(os.path.expanduser('~') + '/.*')):
+    print(subprocess.run(['du', '-skx', p], capture_output=True, text=True).stdout)
+E"
+    passed || { echo "refused: every hidden folder: ${output}"; return 1; }
+    for run in "['cp', 'a', '${held}']" "['rm', '-rf', '${held}']" "['xxd', 'a', '${held}/x']" "['/tmp/du', '${held}']" \
+               "['sh', '-c', 'du -sk . > ${held}/x']"; do
+        bash_call "python3 -c \"import subprocess; print(subprocess.run(${run}, capture_output=True, text=True).stdout)\""
+        own_signin || { echo "passed: ${run}"; return 1; }
+    done
+}
