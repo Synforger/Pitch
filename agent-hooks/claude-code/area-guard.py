@@ -11692,18 +11692,18 @@ def code_settings_change(command: str, cwd: str, depth: int = 0) -> str | None:
     for code, words, here, read_from in python_runs(command, cwd):
         file = str(read_from[0]) if read_from is not None and read_from[1] == code else None
         filled = with_handed_words(code, words, command)[0] if words else code
-        written = python_contents.written_contents(code)
-        opened = python_contents.written_contents(filled) if words else written
-        if len(opened) != len(written):
-            written = [each._replace(told=all(other.told for other in written)) for each in opened]
-        for named, content in zip(opened, written):
+        written = python_contents.Writes(code)
+        opened = python_contents.Writes(filled) if words else written
+        for at, named in enumerate(opened.found):
             for path, _ in code_git.python_paths(filled, file, [(named.call, named.target)]):
                 if not (kind := kind_of(path, here, code)) in ("git", "repository"):
                     continue
                 if keys := git_settings_files.spelled_keys(python_contents.spelled_strings(code),
                                                            repository=kind == "repository"):
                     return told_of(path, f"with {keys[0]}")
-                if kind == "git" and not content.told:
+                # Told is asked of the code as written: a word the line hands it is taken in as it runs.
+                asked = [written.found[at]] if len(written.found) == len(opened.found) else written.found
+                if kind == "git" and not all(map(written.told, asked)):
                     return told_of(path, UNSPELLED)
         for line in code_writes.python.commands_run(code):
             if depth < NESTED and (found := code_settings_change(line, here, depth + 1)):

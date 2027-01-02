@@ -32,41 +32,53 @@ NAMES_A_KEY = re.compile(r"[A-Za-z][\w-]*\s*=|\[\s*[A-Za-z][\w.-]*(?:\s+\"[^\"]*
 
 
 class Written(NamedTuple):
-    call: ast.Call          # the call that writes
-    target: ast.expr        # what names the file, as code_git.python_paths takes it
-    told: bool              # all it puts there is made of what the code holds, or of what that file held
+    call: ast.Call              # the call that writes
+    target: ast.expr            # what names the file, as code_git.python_paths takes it
+    source: ast.expr | None     # what a copy, a move or a link takes, None for a content written
 
 
-def written_contents(code: str) -> list[Written]:
-    """Each call of `code` that puts a content in a file: a path's `write_text`, an `open` for writing with what is
-    written through it, and a copy, a move or a link onto a path. Code that does not parse gives none."""
-    try:
-        reader = python._reader(code)
-        calls = list(reader.written_nodes())
-        linked = [call for call in reader._calls if _is_link(reader, call)]
-        puts = [(call, *ends) for call in dict.fromkeys([*(call for call, _ in calls), *linked])
-                if (ends := _transfer(reader, call)) is not None]
-        moves = [(_key(reader, source), _key(reader, target)) for _, source, target in puts if source is not None]
-        trees: dict[frozenset[str], dict[str, bool]] = {}
+class Writes:
+    """Each call of `code` that puts a content in a file (`found`): a path's `write_text`, an `open` for writing with
+    what is written through it, and a copy, a move or a link onto a path. Code that does not parse gives none. Whether
+    one is told is asked for one at a time (`told`), since each file asked about is a reading of the code of its own."""
 
-        def told_in(file: str) -> bool:
-            """Whether all that is written into `file` is told, where what `file`, and a file it is put in place of,
-            held before is no new content."""
-            held = frozenset({file, *(target for source, target in moves if source == file)})
-            if held not in trees:
-                tree = _HeldBefore(reader, held).visit(copy.deepcopy(reader._tree))
-                trees[held] = _contents(python._reader(ast.unparse(ast.fix_missing_locations(tree))))
-            return trees[held].get(file, False)
+    def __init__(self, code: str) -> None:
+        self.found: list[Written] = []
+        self._trees: dict[frozenset[str], dict[str, bool]] = {}
+        try:
+            reader = self._reader = python._reader(code)
+            calls = list(reader.written_nodes())
+            linked = [call for call in reader._calls if _is_link(reader, call)]
+            self.found = [Written(call, target, None) for call, target in calls if _is_content_write(reader, call)]
+            self.found += [Written(call, ends[1], ends[0])
+                           for call in dict.fromkeys([*(call for call, _ in calls), *linked])
+                           if (ends := _transfer(reader, call)) is not None]
+        except (SyntaxError, ValueError, RecursionError):
+            pass
 
-        writes = [(call, target) for call, target in calls if _is_content_write(reader, call)]
-        found = [Written(call, target, told_in(_key(reader, target))) for call, target in writes]
-        # A file the code writes whole, all of it told, and then puts in place (an atomic write) is told.
-        whole = {_key(reader, target) for call, target in writes if _writes_whole(reader, call)}
-        found += [Written(call, target, source is not None and (key := _key(reader, source)) in whole and told_in(key))
-                  for call, source, target in puts]
-        return found
-    except (SyntaxError, ValueError, RecursionError):
-        return []
+    def told(self, write: Written) -> bool:
+        """Whether all `write` puts in its file is made of what the code holds, or of what that file held. A copy or a
+        move is told where what it takes is a file the code writes whole, all of it told (an atomic write)."""
+        try:
+            if write.source is None:
+                return self._told_in(_key(self._reader, write.target))
+            key = _key(self._reader, write.source)
+            whole = any(each.source is None and _key(self._reader, each.target) == key
+                        and _writes_whole(self._reader, each.call) for each in self.found)
+            return whole and self._told_in(key)
+        except (SyntaxError, ValueError, RecursionError):
+            return False
+
+    def _told_in(self, file: str) -> bool:
+        """Whether all that is written into `file` is told, where what `file`, and a file it is put in place of, held
+        before is no new content."""
+        reader = self._reader
+        held = frozenset({file, *(_key(reader, each.target) for each in self.found
+                                  if each.source is not None and _key(reader, each.source) == file)})
+        if held not in self._trees:
+            tree = _HeldBefore(reader, held).visit(copy.deepcopy(reader._tree))
+            self._trees[held] = _contents(python._reader(ast.unparse(ast.fix_missing_locations(tree))))
+        return self._trees[held].get(file, False)
 
 
 def _writes_whole(reader, call: ast.Call) -> bool:
