@@ -132,3 +132,48 @@ words('now x'), words('now x')
 assert made == ['a b', 'a b', 'c', 'now x', 'now x'], made
 "
 }
+
+@test "kept readings: the entry guard's real path of a name is asked again once the judgement is over, and for another folder" {
+    asked "
+import importlib.util, os
+from path_forms import remembering
+spec = importlib.util.spec_from_file_location('area_guard', root + '/agent-hooks/claude-code/area-guard.py')
+guard = importlib.util.module_from_spec(spec)
+sys.modules['area_guard'] = guard
+spec.loader.exec_module(guard)
+here = os.path.realpath(here)
+link = here + '/one/link'
+os.symlink(here + '/one', link)
+os.symlink(here + '/two', here + '/two/link')
+with remembering():
+    assert str(guard.real(link)) == here + '/one' == str(guard.real('link', here + '/one'))
+    assert str(guard.real('link', here + '/two')) == here + '/two'
+    os.chdir(here + '/one')
+    first = guard.real('link')
+    os.chdir(here + '/two')
+    assert (first.name, guard.real('link').name) == ('one', 'two'), 'a name from no folder was kept'
+    os.remove(link)
+    os.symlink(here + '/two', link)
+    assert str(guard.real(link)) == here + '/one'
+assert str(guard.real(link)) == here + '/two'
+with remembering():
+    assert str(guard.real(link)) == here + '/two'
+"
+}
+
+@test "kept readings: PYTHONPATH and a line's own PWD are read again for another line or folder, a folder each time" {
+    asked "
+import os
+import command_folder
+from calls import python_imports
+line = ('PYTHONPATH=lib python3 -c 1',)
+assert python_imports.pythonpath_of(line, here + '/one') == ()
+os.mkdir(here + '/one/lib')
+assert python_imports.pythonpath_of(line, here + '/one') == (('PYTHONPATH', 'lib'),)
+assert python_imports.pythonpath_of(line, here + '/two') == ()
+assert python_imports.pythonpath_of(('PYTHONPATH=other python3 -c 1',), here + '/one') == ()
+assert not command_folder.sets_own('PWD', 'cd a && echo \$PWD')
+assert command_folder.sets_own('PWD', 'PWD=/x; echo \$PWD')
+assert not command_folder.sets_own('OLDPWD', 'PWD=/x; echo \$PWD')
+"
+}

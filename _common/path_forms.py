@@ -38,6 +38,8 @@ DATA_VOLUME = "/System/Volumes/Data"
 
 #: Where each path from the root was found to lead, while `remembering`; None outside it.
 _real_paths: dict[str, str] | None = None
+#: What a caller's own question of where a path leads was told, by the words it asked with; None outside `remembering`.
+_told: dict[tuple, Path] | None = None
 
 
 @contextlib.contextmanager
@@ -46,12 +48,20 @@ def remembering() -> Iterator[None]:
     call, which makes no link and moves nothing it judges, and asks of the same few paths over and over. A path that
     is not from the root hangs on the folder the process stands in and is asked each time, as every path is outside
     the block."""
-    global _real_paths
-    before, _real_paths = _real_paths, {}
+    global _real_paths, _told
+    before = _real_paths, _told
+    _real_paths, _told = {}, {}
     try:
         yield
     finally:
-        _real_paths = before
+        _real_paths, _told = before
+
+
+def told() -> dict[tuple, Path] | None:
+    """Where a caller keeps the answers to a question of its own that is built on where a path leads: emptied with
+    the paths as the block of `remembering` ends, and None outside it. Keep only an answer for a path from the
+    root."""
+    return _told
 
 
 def real_path(path: str) -> str:
