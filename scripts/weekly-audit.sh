@@ -179,9 +179,12 @@ add_repo() {
     repo_areas+=("$2")
 }
 if [ "${AREA_REPOS:-1}" != 0 ]; then
+    # Read whole before it is walked: a list that could not be made stops the audit, which a pipe would hide.
+    listed="$(area_repos)" || { echo "error: the repositories inside the areas could not be listed: nothing was audited" >&2; exit 2; }
     while IFS=$'\t' read -r area repo; do
+        [ -n "${repo}" ] || continue
         if [ "${area}" = ARCHIVE ]; then left_out+=("${repo} (archive)"); else add_repo "${repo}" "${area}"; fi
-    done < <(area_repos)
+    done <<< "${listed}"
 fi
 # shellcheck disable=SC2086 — the glob is the point
 for repo in ${REPOS_GLOB:-}; do add_repo "${repo}" -; done

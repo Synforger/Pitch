@@ -1609,3 +1609,63 @@ TABLE
     [[ "${output}" == *"reading the origin address failed"* ]] || { echo "${output}"; return 1; }
     [ ! -e "${record}" ]
 }
+
+# --- anon-fix.sh --dry-run ------------------------------------------------------
+
+@test "anon-fix: a dry run says how many rules there are and shows none of them" {
+    mk_repo other
+    echo "clean" > more.txt && git add more.txt && commit_bypassing_hooks "feat: more"
+    # A dry run asks only that the rewrite tool is there: a stand-in that fails when called stands for it.
+    mkdir -p "${BATS_TEST_TMPDIR}/bin"
+    printf '#!/bin/sh\nexit 1\n' > "${BATS_TEST_TMPDIR}/bin/git-filter-repo"
+    chmod +x "${BATS_TEST_TMPDIR}/bin/git-filter-repo"
+    PATH="${BATS_TEST_TMPDIR}/bin:${PATH}" run bash "${GUARD_ROOT}/scanners/words/anon-fix.sh" --range HEAD~1..HEAD --dry-run
+    [ "$status" -eq 0 ] || { echo "${output}"; return 1; }
+    [[ "$output" == *"1 regex rules"* ]]
+    [[ "$output" != *"${SENTINEL}"* ]]
+}
+
+# --- weekly audit: the areas it lists repositories from -------------------------
+
+# audit_of_a_clean_repo — the weekly audit set to audit one clean repository by its glob.
+audit_of_a_clean_repo() {
+    mk_repo synforger
+    export STUB_SENTINEL=""
+    setup_gh_stub
+    local repo
+    repo="$(pwd)"
+    export HOME="${BATS_TEST_TMPDIR}/home"
+    mkdir -p "${HOME}/.config/guard-dispatcher" "${GUARD_CONFIG_DIR}"
+    printf 'REPOS_GLOB="%s"\n' "${repo}" > "${HOME}/.config/guard-dispatcher/weekly-audit.conf"
+}
+
+@test "weekly audit: an areas.txt that cannot be read is red, and says which line without what it holds" {
+    audit_of_a_clean_repo
+    printf '# areas\nclient relative/unsaid-folder\n' > "${GUARD_CONFIG_DIR}/areas.txt"
+    run bash "${GUARD_ROOT}/scripts/weekly-audit.sh"
+    [ "$status" -eq 2 ] || { echo "${output}"; return 1; }
+    [[ "$output" == *"${GUARD_CONFIG_DIR}/areas.txt line 2"* ]] || { echo "${output}"; return 1; }
+    [[ "$output" != *"unsaid-folder"* ]]
+    printf 'client "/unsaid-folder\n' > "${GUARD_CONFIG_DIR}/areas.txt"
+    run bash "${GUARD_ROOT}/scripts/weekly-audit.sh"
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"areas.txt line 1"* ]]
+    [[ "$output" != *"unsaid-folder"* ]]
+}
+
+@test "weekly audit: an areas.txt that declared a boundary and is gone is red" {
+    audit_of_a_clean_repo
+    mkdir -p "${BATS_TEST_TMPDIR}/client"
+    printf 'client %s\n' "${BATS_TEST_TMPDIR}/client" > "${GUARD_CONFIG_DIR}/areas.txt"
+    python3 "${GUARD_ROOT}/scanners/corpus/corpus-scan.py" --checked --dest-area client > /dev/null
+    rm "${GUARD_CONFIG_DIR}/areas.txt"
+    run bash "${GUARD_ROOT}/scripts/weekly-audit.sh"
+    [ "$status" -eq 2 ] || { echo "${output}"; return 1; }
+    [[ "$output" == *"is gone"* ]]
+}
+
+@test "weekly audit: a machine that declared no boundary audits as before" {
+    audit_of_a_clean_repo
+    run bash "${GUARD_ROOT}/scripts/weekly-audit.sh"
+    [ "$status" -eq 0 ] || { echo "${output}"; return 1; }
+}

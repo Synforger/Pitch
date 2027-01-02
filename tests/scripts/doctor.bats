@@ -230,3 +230,11 @@ agent_with_tool() {
     run bash "${DOCTOR}"
     [[ "$output" != *"trusted-scripts.txt"* ]]
 }
+
+@test "doctor --machine: an areas.txt that cannot be read is red, and says which line without what it holds" {
+    printf 'client relative/unsaid-folder\n' >> "${GUARD_CONFIG_DIR}/areas.txt"
+    run bash "${DOCTOR}" --machine
+    [ "$status" -eq 2 ] || { echo "${output}"; return 1; }
+    [[ "$output" == *"areas.txt line 3"* ]] || { echo "${output}"; return 1; }
+    [[ "$output" != *"unsaid-folder"* ]]
+}

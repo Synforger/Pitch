@@ -61,6 +61,7 @@ cmd=""
 reads=0
 stored=0
 wants_stdin=0
+piped=0
 files=()
 told=0
 while IFS= read -r -d '' key && IFS= read -r -d '' value; do
@@ -69,6 +70,7 @@ while IFS= read -r -d '' key && IFS= read -r -d '' value; do
         read)    reads=1 ;;
         stored)  stored=1 ;;
         stdin)   wants_stdin=1 ;;
+        piped)   piped=1 ;;
         file)    files+=("${value}") ;;
         end)     told=1 ;;
     esac
@@ -80,6 +82,10 @@ if [ "${told}" -ne 1 ]; then
 fi
 if [ "${reads}" -eq 1 ]; then
     exec "${REAL_GH}" "$@"
+fi
+# Asked here, where the standard input is the call's own and not the reader's.
+if [ "${piped}" -eq 1 ] && [ ! -t 0 ]; then
+    wants_stdin=1
 fi
 
 if [ ! -f "${SCANNER}" ]; then
@@ -107,8 +113,9 @@ for arg in "$@"; do
         --body-file|--notes-file|--template|--input)
             skip=1
             ;;
-        -F|--field|-f|--raw-field)
-            # `key=@path` sends the key and the file's contents, never the path.
+        -F|--field)
+            # `key=@path` of a typed field sends the key and the file's contents, never the path. A raw field
+            # (`-f`) sends those characters, so it stays.
             case "${arg}" in
                 *=@*)
                     printf '%s=\n' "${arg%%=@*}" >> "${payload}"
