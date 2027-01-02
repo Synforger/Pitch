@@ -511,7 +511,8 @@ time.sleep(60)' "${AFTER%/*}" "${PUBLIC}" "${BATS_TEST_TMPDIR}/held.front" > /de
     git -C "${ACME}/repo" -c user.name=t -c user.email=t@example.invalid -c core.hooksPath=/dev/null commit -qm one
     read_in "${BOLT}/n.md"
     # no folder above the repository is spelled for a walk: the clean file is in no list made before the call
-    command="G=\$(echo ${ACME}/g.txt); P=\$(echo ${ACME}/repo/one/kept.txt); rm \"\$G\" \"\$P\""
+    # what `command` runs is not read before the call; a plain `echo` is, and the removal is refused there
+    command="G=\$(command echo ${ACME}/g.txt); P=\$(command echo ${ACME}/repo/one/kept.txt); rm \"\$G\" \"\$P\""
     hold s1
     began
     about_to "${command}"
