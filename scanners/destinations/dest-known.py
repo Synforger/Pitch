@@ -436,7 +436,7 @@ def patch_log(*revs: str, stdin: str | None = None) -> bytes:
     `git show` would; --full-index names each blob in full. What a setting of the repository could add to the
     output or leave out of it is said here."""
     return subprocess.run(
-        ["git", "log", "-z", "--raw", "--format=%x00%H%x00%B%x00", "-p", "--cc", "--full-index", "--root",
+        ["git", "-c", "core.quotepath=off", "log", "-z", "--raw", "--format=%x00%H%x00%B%x00", "-p", "--cc", "--full-index", "--root",
          "--no-color", "--no-ext-diff", "--no-relative", "--no-show-signature", "--submodule=short",
          "--src-prefix=a/", "--dst-prefix=b/", *revs],
         input=None if stdin is None else stdin.encode(), capture_output=True, check=True).stdout

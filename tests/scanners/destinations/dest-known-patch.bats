@@ -132,3 +132,16 @@ text_with_nul() {
     [ "${status}" -eq 1 ] || { echo "${output}"; return 1; }
     [[ "${output}" == *"git history blob: 1 hit(s)"* ]]
 }
+
+@test "history: an added line carries the name of its file as it is, whatever letters the name holds" {
+    mkdir -p 記録 && echo "a line" > 記録/メモ.txt
+    commit_all "a name outside ASCII"
+    run python3 -c '
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("dest_known", sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+print(module.history(None, [sys.argv[2]])[0][0][2][0][0])
+' "${DEST_KNOWN}" "${BASE}..HEAD"
+    [ "${status}" -eq 0 ] && [ "${output}" = "記録/メモ.txt" ] || { echo "${output}"; return 1; }
+}
