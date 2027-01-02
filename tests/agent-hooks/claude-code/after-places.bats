@@ -92,7 +92,8 @@ says() {
 @test "after places: / stays where a variable takes it as its default" {
     says 'tar -C "${D:-/}" -xf a.tar' ROOT
     says 'tar -C "${D-/}" -xf a.tar' ROOT
-    says 'tar -C "${D:=/}" -xf a.tar' ROOT
+    # `:=` assigns: the word that holds it is a place no one says, and a later word reads the value.
+    says ': "${D:=/}"; tar -C "$D" -xf a.tar' ROOT
 }
 
 @test "after places: / stays where a command line another language's code runs hands it to a program" {
