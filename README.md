@@ -4614,6 +4614,25 @@ send it
 
 A phrase counts when it stands outside quotes (`「…」`, `『…』`, pasted text),
 in a sentence that holds no question mark and does not go on with a tail.
+
+A phrase counts wherever it stands, which is too wide for a word as short as a
+"yes": the same letters turn up inside other talk. Such a word goes on a line
+of its own starting with `=`, and counts only when the whole message is made of
+`=` words:
+
+```
+=yes
+=ok
+=please
+```
+
+What is left of the message once a leading `[voice]` or `[aloud]`, blanks,
+line breaks and `、 。 , . ！ !` are taken out has to be one or more of the words,
+in either letter case: `OK, please.` orders, `ok but later` does not, and
+neither does a message with a question mark, quoted or pasted text, or anything
+else left over. `!` tails say nothing of these lines, and they are read from
+`orders.txt` alone.
+
 With no `orders.txt`, nothing is ever ordered. Only a message the operator
 typed counts, whether it opens a turn or is typed while the agent works; a
 tool's result, a task's notice, a hook's text and a subagent's conversation
@@ -4655,6 +4674,35 @@ include ~/tools/client/contracts/openings.txt
 
 `order.py --openings` prints every opening, one per line with its `>` or `>>`,
 for whatever else has to tell a relayed message apart.
+
+#### One operation of the phone held to an order
+
+A client may let an agent ask the operator's phone to do things, through one
+endpoint of the machine (`POST /device/ops`, the operation in the body's `op`)
+and a command for it (`cpc device <type> <operation>`). The guard names such a
+send after its operation, `local:<port>/device/ops/<op>`, so one operation can
+wait for the operator's order while the others go:
+
+```
+local:8765/device/ops/app.open       outside order
+local:8765/device/ops/shortcuts.run  outside order
+local:8765/device/ops/[?]            outside order
+```
+
+- `cpc device <type> <operation>` is a send to that name, at the port of
+  `CPC_URL` (set on the line or around it, 8765 without it). A listing, the
+  screen, a screenshot and the widget's boards are no send.
+- A request to `/device/ops` takes the name from the `op` the command line or
+  the code itself writes. One that is not written there (a variable, a file, a
+  pipe) is `?`.
+- A name is added only where a line says of it what it does not say of
+  `/device/ops` itself, or holds it to an order or blocks it. With no such line
+  every call is judged as before.
+- The order is matched as any other: a `cpc` command or a request whose body is
+  written in the command can be ordered; a body in a file cannot.
+
+Not seen: a request written to a raw socket, and a program that builds the path
+`/device/ops` from parts.
 
 #### A message written on the screen of a row
 

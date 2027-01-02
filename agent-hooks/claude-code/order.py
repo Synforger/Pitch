@@ -5,7 +5,8 @@ only when all of these hold, read from the transcript Claude Code keeps for the 
 
 1. The operator's last message orders a send: it holds one of the order phrases of
    `$GUARD_CONFIG_DIR/orders.txt`, outside quotes, in a sentence that does not ask (no `?`) and
-   does not go on with one of the file's cancelling tails. Only a message the operator typed
+   does not go on with one of the file's cancelling tails; or the whole of it is made of the
+   file's `=` words (see below). Only a message the operator typed
    counts -- one that opens a turn, or one typed while the agent works (Claude Code keeps that
    one as a queued command): a tool result, a hook's text, a task's notice or a skill's text
    never does. A message written on the screen of a row of the client's Deck orders nothing
@@ -44,6 +45,13 @@ transcript or the guard's settings (area-guard refuses it), so it cannot make an
 orders.txt holds one phrase per line; a line starting with `!` is a cancelling tail (the words
 right after a phrase that turn it into something else: asking leave, a negation, the past).
 With no file, nothing is ever ordered.
+
+A line starting with `=` names a word that orders only as the whole message (made_of): what is left
+of the message once a leading `[voice]` or `[aloud]`, blanks, line breaks and `、。,.！!` are taken
+out is one or more such words and nothing else, in either letter case. It is for a word as short as
+a "yes", which as a phrase would also be found inside other talk. Anything left over, quoted or
+pasted text too, or a question mark anywhere, and the message orders nothing by these words. Such
+lines are read from orders.txt alone, and `!` tails say nothing of them.
 
 A client may have the operator write on the screen of a row of its Deck, which shows no block of
 the conversation. It types those words as they are and ends them with a line of their own,
@@ -128,6 +136,10 @@ PASTED_TAG = re.compile(r"</?pasted_content[^>\n]*>")
 # name of the book and the number of the row. A contract with the client, which writes these words.
 ROW_SCREEN_LINE = re.compile(r"\[Deck の行の画面から [^\n]+#[0-9]+\]")
 SENTENCE_END = later_pattern(r"[。．！!\n]")
+#: The marks a client puts at the head of a message it typed from speech, or of one to be read aloud.
+HEAD_MARKS = later_pattern(r"^(?:\s*\[(?:voice|aloud)\])+")
+#: What may stand in and around the words of a message made of `=` words alone.
+BETWEEN_WORDS = later_pattern(r"[\s、。,.！!]+")
 # Line breaks `str.splitlines()` splits at that JSON writes as they are, and their escapes.
 LINE_BREAKS_IN_JSON = str.maketrans({c: f"\\u{ord(c):04x}" for c in "\x85\u2028\u2029"})
 # A tool whose last part says it drafts keeps the text in the operator's own account, when drafting is all its
@@ -174,13 +186,13 @@ def is_draft(tool: str) -> bool:
 def settings() -> tuple[list[str], list[str], list[str], list[str]]:
     """(order phrases, cancelling tails, openings of a relayed message, those of them that open a
     message from another machine) from orders.txt; none when it is missing. A line that starts with
-    `+` is read as nothing: it is no order."""
+    `+` is read as nothing: it is no order. A `=` line is no phrase: whole_words reads it."""
     if not ORDERS.is_file():
         return [], [], [], []
     orders, tails, relays, far = [], [], [], []
     for line in ORDERS.read_text(encoding="utf-8").splitlines() + opening_lines():
         line = line.split("#", 1)[0].strip()
-        if line.startswith("+"):
+        if line.startswith(("+", "=")):
             continue
         if line.startswith(">"):
             mark, opening = split_opening(line)
@@ -196,6 +208,14 @@ def settings() -> tuple[list[str], list[str], list[str], list[str]]:
         elif line:
             orders.append(line)
     return orders, tails, relays, far
+
+
+def whole_words() -> list[str]:
+    """The words of the `=` lines of orders.txt, none when it is missing. No other file gives one."""
+    if not ORDERS.is_file():
+        return []
+    lines = (line.split("#", 1)[0].strip() for line in ORDERS.read_text(encoding="utf-8").splitlines())
+    return [word for line in lines if line.startswith("=") and (word := line[1:].strip())]
 
 
 def opening_lines() -> list[str]:
@@ -307,7 +327,21 @@ def orders_a_send(text: str) -> bool:
     if from_row_screen(text):
         return False
     orders, tails = phrases()
-    return holds_phrase(text, orders, tails)
+    return holds_phrase(text, orders, tails) or made_of(text, whole_words())
+
+
+def made_of(text: str, words: list[str]) -> bool:
+    """Whether a message is one or more of `words` and nothing else but what BETWEEN_WORDS and HEAD_MARKS
+    take out, in either letter case, and asks nothing."""
+    if "?" in text or "？" in text:
+        return False
+    said = BETWEEN_WORDS.sub("", HEAD_MARKS.sub("", text)).casefold()
+    known = [bare for word in words if (bare := BETWEEN_WORDS.sub("", word).casefold())]
+    ends = {0}      # how far into the message whole words reach
+    for at in range(len(said)):
+        if at in ends:
+            ends.update(at + len(word) for word in known if said.startswith(word, at))
+    return bool(said) and len(said) in ends
 
 
 def holds_phrase(text: str, wanted: list[str], tails: list[str]) -> bool:
@@ -547,11 +581,19 @@ def how_to_show(tool: str, args: dict) -> str:
     """What a refusal tells the agent to do: the words that count as the operator's order, and the
     block that shows this call, for the agent to show before asking."""
     words, tails = phrases()
+    alone = whole_words()
     if words:
         counted = (f"Only these words of the operator count as the order: {', '.join(words)} "
                    f"(orders.txt); other words do not, nor one in a sentence that asks (`?`)")
         if tails:
             counted += f" or goes on with {', '.join(tails)}"
+        if alone:
+            counted += (f". So does a message made of nothing but these words and punctuation: {', '.join(alone)} "
+                        f"(`=` lines)")
+    elif alone:
+        counted = (f"Only a message made of nothing but these words and punctuation counts as the order: "
+                   f"{', '.join(alone)} (`=` lines of orders.txt); one that holds anything else, or asks (`?`), "
+                   f"does not")
     else:
         counted = "orders.txt names no words, so nothing counts as the operator's order"
     block = block_for(tool, args)
