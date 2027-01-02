@@ -61,6 +61,48 @@ says() {
     places "${GUARD_ROOT}" 'bash scripts/doctor.sh 2>&1 | tail -14'
     [[ "${output}" == *"place /"* ]]
     ! grep -E '^(ROOT|MISSING)' <<< "${output}"
+    # the patterns the scripts only match with (`"/*"`) are not the folders right under `/`
+    ! grep -xE 'place /(Applications|Library|System|Volumes|cores|home|opt|sbin|usr)' <<< "${output}"
+}
+
+# no_top_folder <command> — the places of the command hold no folder a `/*` stands for.
+no_top_folder() {
+    places "${H}/work" "$1"
+    ! grep -qx 'place /usr' <<< "${output}" || { echo "a folder under / for: $1: ${output}"; return 1; }
+}
+
+@test "after places: a pattern Python code only matches with names no place" {
+    local match
+    # `files = os` hands a module on and `kept.append` is a call the guard does not know: the strings are all read
+    for match in '"""<path>/* names every sub-folder of <path>."""' 'kept.append(line.endswith("/*"))' \
+        'kept.append(line.startswith(("/*", "//")))' 'kept.append(line == "/*")' 'kept.append("/*" in line)' \
+        'kept.append(line.rstrip("/*"))' 'kept.append(line.replace("/*", ""))' 'kept.append(re.compile(r"/*(?=x)"))' \
+        'kept.append(re.sub("/*", "", line))'; do
+        printf '%s\nimport os\nimport re\nfiles = os\nkept, line = [], "x"\n%s\nopen("out.txt", "w")\n' \
+            "${match}" "${match}" > "${H}/work/match.py"
+        no_top_folder 'python3 match.py' || { echo "matched with: ${match}"; return 1; }
+        grep -qx "place ${H}/work/out.txt" <<< "${output}" || { echo "the write is lost: ${output}"; return 1; }
+    done
+}
+
+@test "after places: a pattern of a shell script names no place" {
+    local line
+    for line in 'case "$t" in "$p"|"$p"/*) echo a ;; esac' '[[ $t == "$p"/* ]] && echo a' 'echo "${t#/*}"' \
+        'find . -path "$p/*"' '# <root>/*'; do
+        printf '%s\n' "${line}" > "${H}/work/match.sh"
+        no_top_folder 'bash match.sh' || return 1
+    done
+}
+
+@test "after places: a /* that is opened, or handed to a program or a call, keeps the folders under /" {
+    local command
+    says 'cp x /*' 'place /usr'
+    says "python3 -c 'import glob, os; [os.remove(f) for f in glob.glob(\"/*\")]'" 'place /usr'
+    for command in 'for f in glob.glob("/*"): os.remove(f)' 'shutil.copy("a", "/*")' 'pathlib.Path("a").replace("/*")' \
+        'subprocess.run(["rm", "-rf", "/*"])' 'subprocess.run(shlex.split("cp x /*"))' 'TOP = "/*"; shutil.rmtree(TOP)'; do
+        printf 'import glob, os, pathlib, shlex, shutil, subprocess\n%s\n' "${command}" > "${H}/work/expand.py"
+        says 'python3 expand.py' 'place /usr'
+    done
 }
 
 @test "after places: a path under a top name that is not there is not looked at" {
