@@ -36,6 +36,7 @@ from calls import shell_assignments
 from calls.languages import SHELL, language_of
 from calls.shell_assignments import HeldValues
 from calls.source import Source
+from path_forms import base_name
 from programs import registry
 from shell_commands import ASSIGNMENT, Word, _tokens, program_of
 
@@ -49,8 +50,8 @@ ESCAPED_DOLLAR = re.compile(r"(?<!\\)(?:\\\\)*\\\$")
 QUOTED_EACH = re.compile(r'"\$(?:@|\{@\})"')
 #: A word that needs no quoting wherever it stands in a command line.
 PLAIN_WORD = re.compile(r"[\w@%+=:,./~-]+")
-#: `shift` or `shift 2` standing alone on a line.
-SHIFT_LINE = re.compile(r"\s*shift(?:\s+(\d+))?\s*;?\s*")
+#: `shift` or `shift 2` standing at the head of a line, alone or ahead of a `;`.
+SHIFT_LEADS = re.compile(r"\s*shift(?:[ \t]+(\d+))?[ \t]*(?:;|$)")
 #: `for f in <list>; do` and `for f; do` (a loop over the arguments themselves).
 FOR_LOOP = re.compile(r"\bfor\s+(?P<variable>\w+)(?:\s+in\s+(?P<list>[^;\n]*?))?\s*(?:;|\n)\s*do\b")
 #: What takes a shell script's words where they cannot be read from the text.
@@ -195,7 +196,7 @@ def with_run_names(text: str, code: str) -> str:
             continue
         program = program_of(words)[0]
         if program:
-            name = os.path.basename(program[0])
+            name = base_name(program[0])
             runs = language_of(name) is not None or name in ("source", ".")
             file = next((word for word in program[1:] if not word.startswith("-")), None) if runs else program[0]
             if file is not None and id(file) in spots and ("$" in file or "`" in file):
@@ -386,11 +387,13 @@ def _read_here(code: str, commands: Sequence[_TopCommand], name: str) -> bool:
     """Whether the shell of the script fills in every read of `name`: each stands in a word of its commands that holds
     no `'` and no `\\`, or in a comment. Another shell, handed the text (`bash -c '…$H'`, a heredoc), has the name
     empty unless it was handed on."""
+    reads = [found.start() for found in re.finditer(rf"\$(?:\{{[#!]?)?{name}(?!\w)", code)]
+    if not reads:
+        return True
     filled = [found.span() for found in COMMENT_LINE.finditer(code)]
     filled += [(begin, end) for command in commands for _, written, begin, end in command.words
                if "'" not in written and "\\" not in written]
-    return all(any(begin <= read.start() < end for begin, end in filled)
-               for read in re.finditer(rf"\$(?:\{{[#!]?)?{name}(?!\w)", code))
+    return all(any(begin <= read < end for begin, end in filled) for read in reads)
 
 
 def _set_once(code: str, commands: Sequence[_TopCommand]) -> frozenset[str]:
@@ -409,7 +412,7 @@ def handed_calls(held: HeldValues, at: int, before: Sequence[str], call: Sequenc
     written out: a word that uses a variable as each value it may hold (the script's own path too), and the words
     `xargs` (among `before`, what stands ahead of the program) reads from an `echo` or a `printf`. Code handed by
     an option (`-c`) stays as typed: it is a command line of its own, or a language's."""
-    code = {each.at + 1 for each in code_options.code_words(os.path.basename(call[0]), list(call[1:]))}
+    code = {each.at + 1 for each in code_options.code_words(base_name(call[0]), list(call[1:]))}
     out: list[list[str]] = []
     for made in held.xargs_calls(at, before, call) or [list(call)]:
         runs = held.runs_of(made[0]) if made else []
@@ -423,8 +426,8 @@ def held_lines(held: HeldValues, before: Sequence[str], call: Sequence[str]) -> 
     variable stands for the program (`c="git commit -n"; $c`), or hands a shell its `-c` line. `before` is what
     stands ahead of the program. They are read beside the line as typed, never in its place."""
     programs = held.lines_of(call[0])
-    hands_a_line = SHELL.fullmatch(os.path.basename(call[0])) and "-c" in call[1:] \
-        and any(held.lines_of(word) for word in call[1:])
+    hands_a_line = SHELL.fullmatch(base_name(call[0])) \
+        and code_options.stands(base_name(call[0]), call[1:]) and any(held.lines_of(word) for word in call[1:])
     if not programs and not hands_a_line:
         return []
     return [" ".join(map(_typed, [*before, *program, *arguments]))
@@ -691,14 +694,31 @@ def _set_from_own_place(code: str, written: str) -> tuple[str, bool]:
     return "".join(lines), set_again
 
 
+def _shift_runs(ahead: str, count: int, left: list[str]) -> bool:
+    """Whether a `shift` ahead of a `;` surely runs: enough words are left, and the text ahead of it ends no line in
+    a joining operator, holds no heredoc and leaves no string open."""
+    if count > len(left) or "<<" in ahead or re.search(r"(?:\\|&&|\|)\s*\Z", ahead):
+        return False
+    try:
+        shlex.split(ahead)
+    except ValueError:
+        return False
+    return True
+
+
 def _without_shifts(code: str, words: list[str], keep_escaped: bool) -> tuple[str, bool]:
     """(the script with each `shift` at its top level applied to what follows it, and whether one sits
     inside a block). The words of each stretch are written out here; the rest of the text is not touched."""
     depth, left, out, inside = 0, list(words), [], False
+    before = ""
     for line in code.splitlines():
-        shift = SHIFT_LINE.fullmatch(line)
-        if shift and depth == 0:
+        shifted, ahead, before = False, before, before + line + "\n"
+        while depth == 0 and (shift := SHIFT_LEADS.match(line)):
+            if line[shift.end():].strip() and not _shift_runs(ahead, int(shift.group(1) or 1), left):
+                break
             left = left[int(shift.group(1) or 1):]
+            line, shifted = line[shift.end():], True
+        if shifted and not line.strip():
             continue
         inside = inside or bool(re.search(r"\bshift\b", line))
         out.append(_filled(line, left, keep_escaped))

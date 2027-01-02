@@ -176,6 +176,16 @@ def _followed(folder: Path) -> Path:
     return resolved(folder)
 
 
+def installed_marks() -> Path | None:
+    """The marks of the platform root this guard is installed in (`<root>/tools/<name>/`), wherever variables say
+    marks go; None for a guard that lies anywhere else."""
+    checkout = Path(__file__).resolve().parents[1]
+    root = checkout.parent.parent
+    if checkout.parent.name != "tools" or not (root / "config/guard").is_dir():
+        return None
+    return root / "state/guard/marks"
+
+
 def relayed_folder() -> Path:
     """Where the prints of the text each area's sessions relayed are kept, one folder per area: inside the
     folder of the marks, which an agent may not write into."""

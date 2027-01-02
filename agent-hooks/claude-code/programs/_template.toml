@@ -93,6 +93,9 @@ ends = [":::"]                    # the words that end the code
 replace_options = ["-I"]
 appends_input = true              # it adds what it reads after the words where none of them takes it (`parallel`)
 shell_calls = "\\bsystem\\b"      # a pattern: the calls in its code that hand a string to a shell to run
+program_operand = true            # the code is the first operand (`awk '...'`); read only where `shell_calls` finds one
+program_options = ["-e"]          # with `program_operand`, the options that hand it code instead
+program_assigns = ["-v"]          # with `program_operand`, the options whose `name=value` the code is handed
 uses_arguments = "ARGV"           # a pattern: how its code takes its arguments
 writes_calls = "\\bunlink\\b"     # a pattern: the calls in its code that write a file or run a program
 sends_in_code = true              # outgoing.py reads its code for what it sends
@@ -324,6 +327,7 @@ except_words = ["--"]             # a word that, anywhere in the call, leaves th
 options_with_value = ["-C", "-c"]     # options before the subcommand that take the next word
 folder_options = ["-C"]               # those that move where the lines run
 setting_option = "-c"                 # the option that gives a setting `key=value` for the call
+setting_subcommand = "config"         # the subcommand that writes one; its words are read by its `writes` tables
 setting = "core\\.editor"              # keys (a pattern, no case) whose value is a line
 bang_setting = "alias\\..+"            # keys whose value is a line after a leading `!`
 alias_setting = "alias."              # the prefix of a key whose plain value is a subcommand line of the program

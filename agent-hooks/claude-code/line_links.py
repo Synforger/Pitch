@@ -1,7 +1,8 @@
-"""Where a name of a command line leads through a link the line itself makes before it
-(`ln -s <target> zz && echo x >> zz`): the link is not on disk when the line is judged, so the file system does
-not follow it there. area-guard.py tells LineLinks the links of each command it steps through, and judges a
-name that goes through one as where it leads too, beside the name as written."""
+"""The links a command line makes, as far as the line and the disk tell them. Where a name leads through a link the
+line itself makes before it (`ln -s <target> zz && echo x >> zz`): the link is not on disk when the line is judged,
+so the file system does not follow it there; area-guard.py tells LineLinks the links of each command it steps
+through, and judges a name that goes through one as where it leads too, beside the name as written. And which
+copies, moves and code of other languages put a link down (carried, code_makes_links)."""
 
 from __future__ import annotations
 
@@ -9,15 +10,64 @@ import os
 import re
 from collections.abc import Iterable, Sequence
 
+import path_forms
+
 #: The most places one name is followed to (a link made twice may lead to either).
 MOST_PLACES = 16
 PWD = re.compile(r"\$\{PWD\}|\$PWD(?![A-Za-z0-9_])")
+
+#: A call that makes a link, in the code of a language whose calls are not told apart (Python's are read from its
+#: syntax), by the program that runs the code.
+_NODE_LINKS = re.compile(r"\b(?:symlink|symlinkSync|linkSync)\b|\b(?:fs|promises)(?:\.promises)?\.link\b")
+CODE_LINKS = {
+    **dict.fromkeys(("node", "nodejs", "bun", "deno"), _NODE_LINKS),
+    "perl": re.compile(r"""\bsymlink\b|(?<![\w$@%>-])link\s*\(?\s*['"$]"""),
+    "ruby": re.compile(r"\bFile\.(?:sym)?link\b|\b(?:symlink|make_link|make_symlink|link_entry|cp_lr)\b"
+                       r"|\bln(?:_s|_sf|_sr)?\b"),
+    "php": re.compile(r"\b(?:symlink|link)\s*\("),
+}
+#: The options with which a copy puts a link it is handed down as a link, by program: (letters, long options), and
+#: those with which it follows the link after all.
+_KEEPS_LINKS = {"cp": ("PRrad", frozenset({"--no-dereference", "--archive", "--recursive"})),
+                "gcp": ("PRrad", frozenset({"--no-dereference", "--archive", "--recursive"})),
+                "rsync": ("la", frozenset({"--links", "--archive"}))}
+_FOLLOWS_LINKS = {"cp": ("LH", frozenset({"--dereference"})), "gcp": ("LH", frozenset({"--dereference"})),
+                  "rsync": ("L", frozenset({"--copy-links"}))}
+#: The programs that always put a link down as the link it is.
+_MOVES_LINKS = frozenset({"mv", "gmv", "ditto"})
+
+
+def code_makes_links(program: str, code: str) -> bool:
+    """Whether `code`, run by `program`, holds a call that makes a link (CODE_LINKS)."""
+    found = CODE_LINKS.get(program.rstrip("0123456789."))
+    return found is not None and found.search(code) is not None
+
+
+def _holds(args: Sequence[str], options: tuple[str, frozenset[str]]) -> bool:
+    letters, long_options = options
+    return any(word in long_options
+               or (re.fullmatch(r"-[A-Za-z]+", word) is not None and bool(set(letters) & set(word)))
+               for word in args)
+
+
+def carried(program: str, args: Sequence[str], stood: str) -> list[str]:
+    """The links on disk that a copy or move run from `stood` hands on as links, as the absolute paths they lie at:
+    what is put down leads where they lead."""
+    if program not in _MOVES_LINKS and (program not in _KEEPS_LINKS or not _holds(args, _KEEPS_LINKS[program])
+                                        or _holds(args, _FOLLOWS_LINKS[program])):
+        return []
+    words = [word for word in args if not word.startswith("-")]
+    if not any(word.startswith(("-t", "--target-directory")) for word in args):
+        words = words[:-1]
+    # a name ending as a folder does (`zz/`) is the folder the link leads to, not the link
+    placed = [os.path.join(stood, os.path.expanduser(word)) for word in words if not word.endswith("/")]
+    return [path for path in placed if os.path.islink(path)]
 
 
 def _key(path: str) -> str:
     """One spelling of the place `path`: its folder through the links on disk, in the case a file system that
     folds it would take."""
-    return os.path.join(os.path.realpath(os.path.dirname(path)), os.path.basename(path)).casefold()
+    return os.path.join(path_forms.real_path(os.path.dirname(path)), os.path.basename(path)).casefold()
 
 
 class LineLinks:
@@ -54,9 +104,9 @@ class LineLinks:
     def quoted_in(self, code: str, stood: str) -> list[str]:
         """The links of the folder `stood` whose bare name `code` holds as a whole string. A name with nothing of a
         path to it is read as one only where it is there to find, and a link the line makes is not yet."""
-        folder = os.path.realpath(stood)
+        folder = path_forms.real_path(stood)
         names = [os.path.basename(place) for place, _ in self._made
-                 if os.path.realpath(os.path.dirname(place)) == folder]
+                 if path_forms.real_path(os.path.dirname(place)) == folder]
         return [name for name in dict.fromkeys(names) if f"'{name}'" in code or f'"{name}"' in code]
 
     def led(self, path: str, *, final: bool = True) -> list[str]:

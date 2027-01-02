@@ -35,8 +35,9 @@ call of the session put it there. So are the record Claude Code keeps of a sessi
 history of what was typed (`~/.claude*/history.jsonl`): the entry guard lets no call write one, and each grows as the
 sessions go on, so a look would read it whole again and again. So is the key it keeps for each session that runs
 (`~/.claude*/sessions/<process>.<digest>.key`), which another session told to remove it would take from the one it is of.
-So is the signature it keeps of the limits it was handed (`~/.claude*/policy-limits.json.signature.json`), which it
-writes anew on its own, while the file holds that alone.
+So is the signature it keeps of the limits and of the settings it was handed
+(`~/.claude*/{policy-limits,remote-settings}.json.signature.json`), which it writes anew on its own, while the file
+holds that alone.
 Of a file the guard did not hand over by its own path (one below a folder it handed over is none), whose it is
 goes by when it changed and where the calls then running were: only in another session's call at that place, it is
 theirs and left out; in one of theirs there and in one of this session's, it cannot be told, so it is told with a
@@ -89,6 +90,7 @@ import call_changes  # noqa: E402
 import call_records  # noqa: E402
 import escaped_dollars  # noqa: E402
 import guard_places  # noqa: E402
+import judging_git  # noqa: E402
 import hand_writes  # noqa: E402
 import installed_files  # noqa: E402
 import left_outside  # noqa: E402
@@ -96,7 +98,7 @@ import monitor_calls  # noqa: E402
 import records as conversation_records  # noqa: E402
 import session_state  # noqa: E402
 import walk_rests  # noqa: E402
-from path_forms import compared_names, holds, holds_below, resolved  # noqa: E402
+from path_forms import compared_names, from_root, holds, holds_below, resolved  # noqa: E402
 from shared_checks import SharedChecks, stamps_of  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
@@ -166,6 +168,9 @@ reused: dict[tuple, tuple] | None = None
 added: dict[tuple, tuple] = {}
 #: Whether the last look of this process ran out of its time without finishing one file (after_worker.py).
 stalled = False
+#: The clock a worker sets around a look (look_clock.LookClock), which is told the stages and the counts of it.
+#: None, as in every other process: nothing is timed.
+clock: object | None = None
 #: A folder changed this shortly before it was listed is listed again: a file system that keeps its times coarsely
 #: would give a change right after the listing the same time.
 SETTLE_S = 0.1
@@ -199,6 +204,16 @@ SPELLED_QUOTED = re.compile(r""""((?:~|\$HOME|\$\{HOME\})?/[^"\n]*)"|'(~?/[^'\n]
 GLUED_OPTION = re.compile(r"^-(?:[A-Za-z]{1,2}(?=[~/.])|[A-Za-z])")
 #: Where the part of a word that the line does not spell begins: a variable, a pattern.
 UNSPELLED_PART = re.compile(r"[$*?\[]")
+
+
+def timed(stage: str) -> contextlib.AbstractContextManager[None]:
+    """What runs inside is that stage of the look being timed (`clock`)."""
+    return contextlib.nullcontext() if clock is None else clock.stage(stage)
+
+
+def _counted(name: str, number: int) -> None:
+    if clock is not None:
+        clock.count(name, number)
 
 
 def active() -> bool:
@@ -422,7 +437,7 @@ def _no_call_wrote(path: Path, stat: os.stat_result) -> bool:
     # asked of every file a walk meets, and most lie in no config folder, where what Claude Code keeps is
     if f"/{conversation_records.CONFIG_OPENING}" in str(path).lower():
         homes = _homes(str(Path.home()))
-        if conversation_records.is_own_record(path, homes) or conversation_records.is_input_history(path, homes) \
+        if conversation_records.is_own_record(path, homes) or conversation_records.is_input_history(path, homes, as_written=True) \
                 or conversation_records.is_session_key(path, homes) \
                 or conversation_records.is_limits_signature(path, homes):
             return True
@@ -444,11 +459,9 @@ def _git(folder: Path, *words: str, fed: str | None = None, limit_s: float = GIT
     """What git prints in `folder`, or None when it cannot say. check-ignore's "none of them" is an answer."""
     import subprocess   # loaded where it is used: most calls find no changed file
     try:
-        # a repository met here may be anyone's: its fsmonitor command is not run; and no lock of its index is
-        # taken, which a command still running there would trip on
-        r = subprocess.run(["git", "--no-optional-locks", "-C", str(folder), "-c", "core.quotePath=false",
-                            "-c", "core.fsmonitor=false", *words],
-                           input=fed, capture_output=True, text=True, errors="surrogateescape", timeout=limit_s)
+        with timed("git"):
+            r = judging_git.run(["-c", "core.quotePath=false", *words], folder=folder, input=fed, capture_output=True,
+                                text=True, errors="surrogateescape", timeout=limit_s)
     except (OSError, subprocess.TimeoutExpired):
         return None
     return r.stdout if r.returncode == 0 or (words[0] == "check-ignore" and r.returncode == 1) else None
@@ -486,6 +499,7 @@ def _files_below(folder: Path, *, deep: bool, deadline: float,
     With `after`, what was listed after that moment serves (`reused`), and of the files listed with their times only
     those that changed since `since` or came in with a folder are given. With `resumed`, the walk goes on with
     those folders (`_CutOff.left`) in place of `folder`. The time is asked once `at_least` entries have been read.
+    A folder met on the data volume is walked once, spelled from the root (`_spelled_once`).
     Nothing in the guard's marks folder is given or left for later (`_marks_place`)."""
     kept, own = _marks_place()
     # (NAMED or not, the time it changed, turned round, its path, what `moved` says): the least is read next
@@ -498,7 +512,7 @@ def _files_below(folder: Path, *, deep: bool, deadline: float,
             return
     else:
         waiting = []
-        for path, came in resumed:
+        for path, came in dict((from_root(path), came) for path, came in resumed).items():
             if Path(path).is_relative_to(kept):   # left by a walk made before this one was kept out
                 continue
             with contextlib.suppress(OSError):
@@ -519,7 +533,7 @@ def _files_below(folder: Path, *, deep: bool, deadline: float,
         if _in_kernel_view(where):
             continue
         try:
-            listing = iter(_listing(where, after))
+            listing = _spelled_once(_listing(where, after), folder)
             for entry in listing:
                 if read >= at_least and time.monotonic() > deadline:
                     raise _CutOff(functools.partial(_not_reached, itertools.chain([entry], listing), waiting,
@@ -535,6 +549,20 @@ def _files_below(folder: Path, *, deep: bool, deadline: float,
                     yield Path(path), moved_at
         except OSError:
             continue
+
+
+def _spelled_once(listing: Iterable[tuple[str, str, bool, int | None]],
+                  top: Path) -> Iterator[tuple[str, str, bool, int | None]]:
+    """`listing`, met by a walk of `top`, with each folder of the data volume that stands at the root too spelled
+    from the root (path_forms.from_root), and without it where the walk comes to it by that spelling: a folder is
+    walked once, and what is found in it is compared as it is spelled everywhere else. What only the volume holds is
+    as it was, and so is the walking of a folder the root reaches by a link alone (`/home`), which no walk follows."""
+    for name, path, is_dir, changed_ns in listing:
+        if is_dir and (short := from_root(path)) != path:
+            if holds(top, Path(short)) and not os.path.islink(short):
+                continue
+            path = short
+        yield name, path, is_dir, changed_ns
 
 
 def _not_reached(entries: Iterable[tuple[str, str, bool, int | None]], waiting: list[tuple], *, deep: bool,
@@ -854,7 +882,8 @@ class _Look:
                                         self._enough(bool(noted.get("goes_on"))))
         judge.keep_clean(files, findings, left)
         findings = self._without_others_runs(findings)
-        told = self._told(judge, findings, left)
+        with timed("told"):
+            told = self._told(judge, findings, left)
         if judge.moved_away:
             told.append(_paragraph(MOVED_HEAD, sorted(map(str, judge.moved_away))))
         if lines := [line for path, moment in removed if (line := self._removed_line(judge, path, moment))]:
@@ -965,6 +994,8 @@ class _Look:
         self.temporary = guard.temporary_roots()
         led = {place for place, *_ in [*places, *self.broad, *self.spelled, *self.running_on]} | set(self.named)
         self.narrower = [place for place in led if not any(holds(place, root) for root in self.temporary)]
+        _counted("found", len(self.found))
+        _counted("carried", sum(held.carried or held.rest is not None for held in self.found.values()))
         kept = self._kept(judge)
         judge.numbers = {path: self.found[path].numbers for path in kept}
         judge.no_key_sought = installed_files.passed_over(self.session,
@@ -1146,12 +1177,16 @@ class _Look:
     def _go_on(self, rest: walk_rests.Rest, deadline: float) -> walk_rests.Rest | None:
         """Look at what an earlier walk left, until `deadline` but WALK_STEP entries at the least, so that it comes to
         an end however slow the machine is; what is left still, or None."""
+        with timed("walk"):
+            return self._go_on_walking(rest, deadline)
+
+    def _go_on_walking(self, rest: walk_rests.Rest, deadline: float) -> walk_rests.Rest | None:
         folder = Path(rest.folder)
         named = folder if rest.named else None
         looked = 0
         while looked < len(rest.files) and (looked < WALK_STEP or time.monotonic() <= deadline):
             path, moved_at = rest.files[looked]
-            self._add(Path(path), moved_at=moved_at, named=named, rest=rest)
+            self._add(Path(from_root(path)), moved_at=moved_at, named=named, rest=rest)
             looked += 1
         if files := rest.files[looked:]:
             return rest._replace(files=files)
@@ -1220,10 +1255,11 @@ class _Look:
     def _walk(self, folder: Path, *, deep: bool, deadline: float, named: Path | None = None,
               after: float | None) -> None:
         try:
-            for path, moved_at in _files_below(folder, deep=deep, deadline=deadline, moved=self._moved,
-                                               first=self._named_below(folder) if deep else (),
-                                               after=after, since=self.since):
-                self._add(path, moved_at=moved_at, named=named)
+            with timed("walk"):
+                for path, moved_at in _files_below(folder, deep=deep, deadline=deadline, moved=self._moved,
+                                                   first=self._named_below(folder) if deep else (),
+                                                   after=after, since=self.since):
+                    self._add(path, moved_at=moved_at, named=named)
         except _CutOff as cut:
             self.cut_folders.append(folder)
             # what `/*` came to is named and let go: it is the whole machine
@@ -1763,7 +1799,10 @@ class _Judge:
             ignored = _git(top, "check-ignore", "-z", "--stdin", fed="\0".join(names))
             self._ignored |= {top / name for name in (ignored or "").split("\0") if name}
             # a commit no remote holds: everything here may still be on its way out
-            if _git(top, "rev-list", "-n1", "HEAD", "--not", "--remotes") != "":
+            if (ahead := _git(top, "rev-list", "-n1", "HEAD", "--not", "--remotes")) != "":
+                if ahead:       # not where git cannot say
+                    _counted("local_commit_repos", 1)
+                    _counted("local_commit_files", len(held))
                 continue
             # in batches: the names are words of one command line
             for batch in area_after.batches(held, set()):
@@ -1858,6 +1897,9 @@ class _Judge:
                 self.too_large |= missed
             else:
                 left |= missed
+        if clock is not None:
+            clock.judged(set(files) - left - self.too_large)
+            _counted("key_files", sum("secret" in kinds for kinds in found.values()))
         return found, left
 
     def _group_findings(self, files: list[Path], deadline: float) -> tuple[dict[Path, dict[str, list[int]]], set[Path]]:
@@ -1914,14 +1956,17 @@ class _Judge:
                     taken = tuple(sorted({name for name, _ in self.areas
                                           if any(fnmatch.fnmatchcase(name, pattern) for pattern in patterns)}))
                     copies.setdefault((target, taken), []).append(path)
-        left = self._names(names, found, deadline)
+        with timed("words"):
+            left = self._names(names, found, deadline)
         for path, top in unplaced.items():
             if "names" in found.get(path, {}) and not self.guard.publishes_outside(top, self.areas):
                 del found[path]["names"]
                 if not found[path]:
                     del found[path]
-        left |= self._secrets(secrets, found, deadline)
-        left |= self._copies(copies, found, deadline)
+        with timed("keys"):
+            left |= self._secrets(secrets, found, deadline)
+        with timed("copies"):
+            left |= self._copies(copies, found, deadline)
         return found, left
 
     def _may_stay(self, path: Path, top: Path | None) -> bool:

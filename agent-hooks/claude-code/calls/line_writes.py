@@ -57,10 +57,12 @@ from typing import NamedTuple
 import cdpath
 import code_options
 import relative_links
+from calls import edit_texts
 from calls.languages import SHELL, language_of
 from calls.shell_assignments import BEFORE_COMMAND
 from calls.source import Source
 from destination_words import HERE_SPELLED
+from path_forms import base_name, real_path
 from programs import registry
 from shell_commands import ASSIGNMENT, PIPES, RUNTIME, VARIABLE, WRITES, Word, _tokens, program_of
 from shell_lines import HEREDOC
@@ -69,6 +71,10 @@ from shell_lines import HEREDOC
 SHELL_DEPTH = 3
 #: The head of the keys that stand for a name the line does not settle (spelled).
 SPELLED = "/$spelled"
+#: The head of the keys that stand for a file by its last name alone, its folder not settled (by_last_name).
+NAMED = "/$named"
+#: The head of the keys that stand for what an edit in place puts into a file (edit_texts), before its real path.
+EDITED = "/$edited"
 #: The most sets of words a script is read with, for the values the loops of a line hand it.
 LOOP_READINGS = 16
 #: The operators that write a command's standard output into a file.
@@ -198,11 +204,11 @@ def _read(command: str, cwd: str, home: str | None, shells: int, *_told: object)
                 loops[names[0]] = [line.strip() for line in given.splitlines() if line.strip()]
         printed, taken = None, []
         if words:
-            if not place.move(os.path.basename(words[0]), words[1:]):
-                place.note_taken(os.path.basename(words[0]), words[1:], values)
+            if not place.move(base_name(words[0]), words[1:]):
+                place.note_taken(base_name(words[0]), words[1:], values)
                 # a shell fed a line with a part not told still runs what the line spells of it
-                if SHELL.fullmatch(os.path.basename(words[0])) and _fed(step.stdin, piped) is None:
-                    out.fed.extend((os.path.basename(words[0]), Untold(text)) for text in rough)
+                if SHELL.fullmatch(base_name(words[0])) and _fed(step.stdin, piped) is None:
+                    out.fed.extend((base_name(words[0]), Untold(text)) for text in rough)
                 printed, taken = _written_by(words, step, piped, piped_from, place, values, out)
                 for code in _shell_code(words, _fed(step.stdin, piped), place, values, loops, out) if shells else ():
                     inner = _read(code, place.here, home, shells - 1, *_told)
@@ -248,7 +254,7 @@ def _written_by(words: list[Word], step: _Step, piped: list[str] | None, piped_f
     """Take what one command writes and is fed into `out`. What it prints on its standard output: the text, when the
     line holds it and no redirection takes it away, and the files whose content it may be (kept whatever it redirects:
     `2>log` leaves standard output where it was)."""
-    program, args = os.path.basename(words[0]), words[1:]
+    program, args = base_name(words[0]), words[1:]
     fed = _fed(step.stdin, piped)
     printed = printed_by(program, args, fed, values)
     catted = _catted(program, args, place, values)
@@ -332,7 +338,7 @@ def _shell_code(words: list[Word], fed: list[str] | None, place: _Place, values:
     program, lines, nested = program_of(list(words))
     codes = list(lines)
     for command in ([program] if program else []) + nested:
-        name = os.path.basename(command[0])
+        name = base_name(command[0])
         language = language_of(name)
         if language in ("shell", "python") and (handed := code_options.code_words(name, command[1:])[:1]):
             if language == "python":
@@ -476,7 +482,7 @@ def _written_out(text: str, values: dict[str, str]) -> str:
 
 def _as_written(words: list[Word], values: dict[str, str]) -> list[str]:
     """What an `echo` or a `printf` prints with each part the line does not tell left as it is written."""
-    program = os.path.basename(words[0]) if words else ""
+    program = base_name(words[0]) if words else ""
     if program not in ("echo", "printf"):
         return []
     return printed_by(program, [Word(_written_out(str(word), values)) for word in words[1:]], None, values) or []
@@ -572,6 +578,7 @@ def _file_writes(program: str, args: list[Word], fed: list[str] | None, taken: l
         if (path := _written_to(name, place.here, values)) is not None:
             out.unread.append((program, path))      # as for `>`: its text is not in the line
             _carry(out, path, taken)
+    _edited(program, args, place, values, out)
     # a program that reads `host:path` puts nothing here when its destination is another machine's
     given = _operands(program, args)
     copies = program in registry.names_with("writes", copies_content=True) \
@@ -603,6 +610,16 @@ def _file_writes(program: str, args: list[Word], fed: list[str] | None, taken: l
     elif program == "sed" and any(a == "--in-place" or re.fullmatch(r"-[A-Za-z]*i.*", a) for a in args):
         _note_unplaced(operands[1:], place, values, out)
         out.unread.extend(("sed", path) for name in operands[1:] if (path := _real(name, place.here, values)))
+
+
+def _edited(program: str, args: list[Word], place: _Place, values: dict[str, str], out: Writes) -> None:
+    """What an edit in place puts into each file, under keys of its own: it is read with a run file and tells no other
+    reader what that file holds."""
+    texts, files = edit_texts.put_by(program, args)
+    for name in files if texts else ():
+        path = _real(name, place.here, values)
+        if (key := by_last_name(name, values) if path is None else EDITED + path) is not None:
+            out.texts.setdefault(key, []).extend(texts)
 
 
 def _operands(program: str, args: list[Word]) -> list[Word]:
@@ -732,10 +749,26 @@ def spelled(name: str, here: str, values: dict[str, str]) -> str | None:
     return os.path.normpath(f"{SPELLED}/{os.path.join('/$' if text.startswith('$') else here, text)}")
 
 
+def by_last_name(name: str, values: dict[str, str]) -> str | None:
+    """What stands for a file whose folder the shell fills in with something the line does not set (`S=$PWD`, then
+    `>> "$S/m.sh"`): its last name, which the reading of a run file takes for the file of that name in any folder
+    (calls.texts). It is under NAMED, which no path is. None where the last name is filled in too, the folder is not,
+    or the word is a pattern."""
+    if isinstance(name, Word) and name.globs:
+        return None
+    folder, last = os.path.split(VARIABLE.sub(lambda m: values.get(m[1] or m[2], m[0]), str(name)))
+    if not last or any(sign in last for sign in "$`\0") or not any(sign in folder for sign in "$`"):
+        return None
+    return f"{NAMED}/{last}"
+
+
 def _written_to(name: str, here: str, values: dict[str, str]) -> str | None:
-    """The key the text or the copy put into `name` is kept under: its real path, else what stands for it (spelled)."""
+    """The key the text or the copy put into `name` is kept under: its real path, else what stands for it (spelled,
+    by_last_name)."""
     path = _real(name, here, values)
-    return path if path is not None or not _named_by_the_run(name) else spelled(name, here, values)
+    if path is not None or not _named_by_the_run(name):
+        return path
+    return spelled(name, here, values) or by_last_name(name, values)
 
 
 def _real(name: str, here: str, values: dict[str, str]) -> str | None:
@@ -747,7 +780,7 @@ def _real(name: str, here: str, values: dict[str, str]) -> str | None:
     if filled is None or "\0" in filled or (isinstance(name, Word) and name.globs):
         return None
     filled = os.path.expanduser(filled)
-    return os.path.realpath(filled if os.path.isabs(filled) else os.path.join(here, filled))
+    return real_path(filled if os.path.isabs(filled) else os.path.join(here, filled))
 
 
 class _Place:
@@ -757,7 +790,7 @@ class _Place:
     other readers do."""
 
     def __init__(self, cwd: str, line: str) -> None:
-        self.here = self.previous = os.path.realpath(cwd)
+        self.here = self.previous = real_path(cwd)
         self.lost = False       # whether a `cd` went to a folder only known as the command runs
         self.removed: list[str] = []        # what the line has taken away so far (note_taken)
         self._line = line
@@ -781,7 +814,7 @@ class _Place:
                 self._moves[str(target)] += 1
                 if searched == cdpath.UNREAD:
                     searched = None
-                new = os.path.realpath(os.path.join(self.here, os.path.expanduser(searched or target or "~")))
+                new = real_path(os.path.join(self.here, os.path.expanduser(searched or target or "~")))
             self.previous, self.here = self.here, new
             return True
         if program == "popd":

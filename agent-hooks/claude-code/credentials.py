@@ -16,6 +16,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
 import path_checks  # noqa: E402
+from path_forms import base_name, compared_names, holds  # noqa: E402
 from programs import registry  # noqa: E402
 from later import later_pattern  # noqa: E402
 
@@ -48,6 +49,9 @@ OWN_PROGRAMS = frozenset({
     "security", "fdesetup", "sysadminctl", "diskutil", "dscl", "pwpolicy", "chpass", "bioutil", "defaults",
     "ssh-keygen", "ssh-add", "gpg", "gpg2", "op",
 })
+#: The commands of a service's tool that write a sign-in into the operator's own global settings, which is the
+#: operator's by hand like the same key given to `git config --global`.
+OWN_COMMANDS = {"gh": ("auth", "setup-git")}
 #: How many subcommand words of a service tool are read: options and their values come later.
 SUBCOMMAND_WORDS = 4
 
@@ -75,7 +79,7 @@ def change(words: list[str]) -> str | None:
     program, past what runs it (`sudo`, `env`, `xargs`: area-guard.py's program_words)."""
     if not words:
         return None
-    program = os.path.basename(words[0]).lower()
+    program = base_name(words[0]).lower()
     args = words[1:]
     judge = SPECIFIC.get(program)
     if judge is not None:
@@ -96,7 +100,9 @@ def is_own(words: list[str]) -> bool:
     """Whether a simple command that `change` names changes the machine's or the operator's own
     sign-in: a password, a login window, a keychain, FileVault, Touch ID, a key of the operator's.
     `words` start at the program, past what runs it."""
-    program = os.path.basename(words[0]).lower() if words else ""
+    program = base_name(words[0]).lower() if words else ""
+    if program in OWN_COMMANDS:
+        return tuple(_subcommands(program, words[1:])[:2]) == OWN_COMMANDS[program]
     return program in OWN_PROGRAMS or program in _flagged(always=True)
 
 
@@ -434,7 +440,7 @@ def handed_lines(words: list[str]) -> list[str]:
     `expect -c`, and the `do shell script "…"` strings of `osascript -e`. `words` start at the program."""
     if not words:
         return []
-    program, args = os.path.basename(words[0]).lower(), words[1:]
+    program, args = base_name(words[0]).lower(), words[1:]
     if program == "su" and "-c" in args[:-1]:
         return [args[args.index("-c") + 1]]
     if program == "ssh":
@@ -480,7 +486,7 @@ def changed_paths(words: list[str]) -> list[str]:
     `mv`) or opens up (`chmod`, `chown`), as written: what it writes is read elsewhere."""
     if not words:
         return []
-    program = os.path.basename(words[0]).lower()
+    program = base_name(words[0]).lower()
     paths = _positional(words[1:])
     if program in registry.names_with("removes", paths="all"):
         return paths
@@ -493,7 +499,7 @@ def mode_targets(words: list[str]) -> list[str]:
     """The files a simple command changes the mode, flags or owner of (`chmod`, `chflags`, `chown`, `chgrp`),
     as written; none for another program. The first operand says what to change them to, unless an option
     does: then every operand is a file."""
-    program = os.path.basename(words[0]).lower() if words else ""
+    program = base_name(words[0]).lower() if words else ""
     if program not in registry.names_with("writes", changes_mode=True):
         return []
     told_by_option = any(word.startswith("--reference=") for word in words) or program == "chmod" and any(
@@ -510,23 +516,23 @@ def changes_modes_below(words: list[str]) -> bool:
 def holds_credentials(path: Path, home: Path, *, own: bool = False) -> bool:
     """Whether taking away, moving away or opening up `path` (resolved) reaches a file that keeps a
     password, a key or a token: the file itself, or a folder that holds one (`~/.ssh`, the home).
-    With `own`, only a file that keeps the machine's or the operator's own sign-in counts."""
+    With `own`, only a file that keeps the machine's or the operator's own sign-in counts. A name is
+    the same in whatever case and composition it is spelled, as for credential_file."""
     if credential_file(path, home, own=own):
         return True
-    try:
-        parts = path.relative_to(home).parts
-    except ValueError:
-        return any(Path(f) == path or path in Path(f).parents for f in MACHINE_FILES)
+    if not holds(home, path):
+        return any(holds(path, Path(f)) for f in MACHINE_FILES)
+    parts, names = path.parts[len(home.parts):], compared_names(path)[len(home.parts):]
     if path_checks.is_file(path, untold=False):
         return False          # a file is the credential itself or none: its name is no folder of one
     for pattern in OWN_HOME_FILES if own else HOME_FILES:
-        folder = pattern.rsplit("/", 1)[0].split("/") if "/" in pattern else []
+        folder = pattern.casefold().rsplit("/", 1)[0].split("/") if "/" in pattern else []
         # A part matched by a pattern (`.claude*`) names a folder of credentials only when it is one:
         # `~/.claude.json.bak` matches the name, and is no folder.
         if folder and len(parts) <= len(folder) and all(
-                part == glob or (fnmatch.fnmatchcase(part, glob)
+                name == glob or (fnmatch.fnmatchcase(name, glob)
                                  and path_checks.is_dir(home.joinpath(*parts[:i + 1]), untold=True))
-                for i, (part, glob) in enumerate(zip(parts, folder))):
+                for i, (name, glob) in enumerate(zip(names, folder))):
             return True
     return not parts
 
@@ -552,14 +558,15 @@ MACHINE_FILES = ("/etc/kcpassword",)
 def credential_file(path: Path, home: Path, *, own: bool = False) -> bool:
     """Whether writing `path` (already resolved) changes a password, a key or a token kept in a
     file. `home` is the resolved home folder. With `own`, only a file that keeps the machine's or
-    the operator's own sign-in counts (OWN_HOME_FILES, MACHINE_FILES)."""
-    if path.as_posix() in MACHINE_FILES:
+    the operator's own sign-in counts (OWN_HOME_FILES, MACHINE_FILES). The names are compared without
+    case and composed: a file system that takes either opens the same key, and every question asked
+    here refuses."""
+    if compared_names(path) in {compared_names(Path(f)) for f in MACHINE_FILES}:
         return True
-    try:
-        relative = path.relative_to(home).as_posix()
-    except ValueError:
+    if not holds(home, path):
         return False
-    return any(_matches(relative, pattern) for pattern in (OWN_HOME_FILES if own else HOME_FILES))
+    relative = "/".join(compared_names(path)[len(home.parts):])
+    return any(_matches(relative, pattern.casefold()) for pattern in (OWN_HOME_FILES if own else HOME_FILES))
 
 
 def _matches(relative: str, pattern: str) -> bool:

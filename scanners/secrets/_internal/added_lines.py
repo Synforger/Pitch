@@ -38,8 +38,10 @@ class Added(NamedTuple):
 def staged() -> list[Added]:
     """What the staged changes add, per file. In a merge, only the lines no parent has, as `committed`
     reads a merge: the other side's lines are committed already."""
+    # put to git beside the diff: a commit waits for both
+    head_place = start_git("rev-parse", "--git-path", "MERGE_HEAD")
     found = parse(run_git("diff", "--cached", *PATCH, "--diff-filter=ACMRT"))
-    merge_head = Path(run_git("rev-parse", "--git-path", "MERGE_HEAD").decode().strip())
+    merge_head = Path(answer_of(head_place).decode().strip())
     for head in merge_head.read_text().split() if merge_head.is_file() else []:
         against = {(added.path, number) for added in parse(run_git("diff", "--cached", head, *PATCH,
                                                                    "--diff-filter=ACMRT"))
@@ -158,8 +160,25 @@ def committed(revs: list[str]) -> list[Added]:
 
 
 def run_git(*args: str, sent: bytes | None = None) -> bytes:
-    environment = {**os.environ, "GIT_NO_REPLACE_OBJECTS": "1"}
-    return subprocess.run([*GIT, *args], input=sent, capture_output=True, check=True, env=environment).stdout
+    return subprocess.run([*GIT, *args], input=sent, capture_output=True, check=True, env=git_environment()).stdout
+
+
+def start_git(*args: str) -> subprocess.Popen:
+    """Put a question to git and go on: `answer_of` reads what it answers."""
+    return subprocess.Popen([*GIT, *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=git_environment())
+
+
+def answer_of(asked: subprocess.Popen) -> bytes:
+    """What a git `start_git` started answers; a git that failed raises, as `run_git` does."""
+    output, complaint = asked.communicate()
+    if asked.returncode != 0:
+        raise subprocess.CalledProcessError(asked.returncode, asked.args, output, complaint)
+    return output
+
+
+def git_environment() -> dict[str, str]:
+    """The environment git is asked in: replaced objects are not followed."""
+    return {**os.environ, "GIT_NO_REPLACE_OBJECTS": "1"}
 
 
 def dest_known_module() -> ModuleType:

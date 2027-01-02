@@ -251,3 +251,46 @@ setup() {
     printf '[guard]\n\tscope\n' >> .git/config
     [ "$(dispatcher::detect_repo_kind)" = "synforger" ]
 }
+
+@test "detect_repo_kind: a variable of the caller does not stand for the top of the work tree" {
+    mk_repo synforger
+    mkdir -p "${BATS_TEST_TMPDIR}/platform/agents/one/notes"
+    export AGENT_PLATFORM_ROOT="${BATS_TEST_TMPDIR}/platform"
+    export dispatcher_top="${BATS_TEST_TMPDIR}/platform/agents/one/notes"
+    [ "$(bash -c ". '${GUARD_ROOT}/git-hooks/_internal/dispatcher-common.sh'; dispatcher::detect_repo_kind")" = "synforger" ]
+}
+
+@test "is_synforger_url: an address of the org is told by the shell alone, which starts no grep and no python" {
+    mkdir -p "${BATS_TEST_TMPDIR}/none"
+    local program
+    for program in grep python3; do
+        printf '#!/bin/sh\necho %s >> "%s"\nexit 2\n' "${program}" "${BATS_TEST_TMPDIR}/started" \
+            > "${BATS_TEST_TMPDIR}/none/${program}"
+        chmod +x "${BATS_TEST_TMPDIR}/none/${program}"
+    done
+    local PATH="${BATS_TEST_TMPDIR}/none:${PATH}"
+    hash -r
+    dispatcher::is_synforger_url "git@github-synforger:Synforger/x.git"
+    dispatcher::is_synforger_url "https://GitHub.com/SYNFORGER/x.git"
+    ! dispatcher::is_synforger_url "git@github.com:someone/x.git" || return 1
+    [ ! -e "${BATS_TEST_TMPDIR}/started" ] || { cat "${BATS_TEST_TMPDIR}/started"; return 1; }
+}
+
+@test "is_synforger_url: an address with a byte that is no UTF-8 is still the org's, and case counts again after" {
+    export LC_ALL=en_US.UTF-8
+    dispatcher::is_synforger_url $'git@github-\xff:Synforger/x.git'
+    dispatcher::is_synforger_url $'git@github.com:Synforger/\xff.git'
+    ! shopt -q nocasematch || return 1
+    [ "${LC_ALL}" = "en_US.UTF-8" ]
+}
+
+@test "is_synforger_url: the bash macOS ships judges the same addresses the same way" {
+    [ -x /bin/bash ] || skip "no /bin/bash"
+    run /bin/bash -c 'set -eu
+        . "$1"
+        dispatcher::is_synforger_url git@github-synforger:Synforger/x.git && echo org
+        dispatcher::is_synforger_url git@github.com:someone/x.git || echo other
+        shopt -q nocasematch || echo restored' _ "${GUARD_ROOT}/git-hooks/_internal/dispatcher-common.sh"
+    [ "$status" -eq 0 ]
+    [ "$output" = $'org\nother\nrestored' ]
+}

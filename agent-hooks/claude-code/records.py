@@ -20,6 +20,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
 import guard_places  # noqa: E402
 from later import later_pattern  # noqa: E402
+from path_forms import compared_names, holds, holds_below  # noqa: E402
 
 #: What follows a session's id in the name of its record: the record itself, and the two names Claude Code
 #: puts one aside under.
@@ -33,9 +34,10 @@ INPUT_HISTORY_NAME = "history.jsonl"
 INPUT_HISTORY = re.compile(r"\.claude[^/]*/" + re.escape(INPUT_HISTORY_NAME), re.IGNORECASE)
 #: The key Claude Code makes as it starts and keeps for that running session, by the number of its process.
 SESSION_KEY = re.compile(r"\.claude[^/]*/sessions/[0-9]+\.[0-9a-f]{64}\.key", re.IGNORECASE)
-#: The signature Claude Code keeps beside the limits its service handed it, written anew as it asks again: a JWS, which
-#: shows who signed and opens nothing.
-LIMITS_SIGNATURE = later_pattern(r"\.claude[^/]*/policy-limits\.json\.signature\.json", re.IGNORECASE)
+#: The signature Claude Code keeps beside the limits and beside the settings its service handed it, written anew as it
+#: asks again: a JWS, which shows who signed and opens nothing.
+LIMITS_SIGNATURE = later_pattern(r"\.claude[^/]*/(?:policy-limits|remote-settings)\.json\.signature\.json",
+                                 re.IGNORECASE)
 JWS = re.compile(r"eyJ[\w-]+\.[\w-]+\.[\w-]+", re.ASCII)
 LIMITS_SIGNATURE_CHARACTERS = 64 * 1024
 #: The records of one config folder. Named step by step, so a `projects` that is a link is followed:
@@ -124,7 +126,7 @@ def session_of(path: Path, homes: Iterable[Path]) -> str | None:
         if (parts := _below(path, folder)) and (found := COPIED_RECORD.fullmatch("/".join(parts))):
             return found["session"].lower()
     for home in homes:
-        if home in path.parents and (found := RECORD.fullmatch(path.relative_to(home).as_posix())):
+        if holds_below(home, path) and (found := RECORD.fullmatch("/".join(path.parts[len(home.parts):]))):
             return found["session"].lower()
     return None
 
@@ -136,10 +138,12 @@ def is_own_record(path: Path, homes: Iterable[Path]) -> bool:
         home in path.parents and RECORD.fullmatch(path.relative_to(home).as_posix()) for home in homes)
 
 
-def is_input_history(path: Path, homes: Iterable[Path]) -> bool:
+def is_input_history(path: Path, homes: Iterable[Path], *, as_written: bool = False) -> bool:
     """Whether `path` is the history Claude Code keeps of what was typed to it: the entry guard lets no call write
-    there either."""
-    return any(home in path.parents and INPUT_HISTORY.fullmatch(path.relative_to(home).as_posix()) for home in homes)
+    there either. The home is compared in whatever case it is spelled, `as_written` letter for letter: for a yes
+    that does not refuse."""
+    return any((home in path.parents if as_written else holds_below(home, path))
+               and INPUT_HISTORY.fullmatch("/".join(path.parts[len(home.parts):])) for home in homes)
 
 
 def is_session_key(path: Path, homes: Iterable[Path]) -> bool:
@@ -149,8 +153,8 @@ def is_session_key(path: Path, homes: Iterable[Path]) -> bool:
 
 
 def is_limits_signature(path: Path, homes: Iterable[Path]) -> bool:
-    """Whether `path` is the signature Claude Code keeps of the limits it was handed, and holds that alone: a call may
-    write under this name too, so a file that says anything else is none."""
+    """Whether `path` is the signature Claude Code keeps of the limits or the settings it was handed, and holds that
+    alone: a call may write under this name too, so a file that says anything else is none."""
     if not any(home in path.parents and LIMITS_SIGNATURE.fullmatch(path.relative_to(home).as_posix()) for home in homes):
         return False
     import json     # loaded where it is used: most calls find no such file
@@ -194,9 +198,9 @@ def _sessions_under(folder: Path, homes: tuple[Path, ...]) -> frozenset[str]:
         if inside := session_of(folder, homes):
             found.add(inside)
     for home in homes:
-        if folder == home or folder in home.parents:
+        if holds(folder, home):
             records = home.glob(RECORDS)
-        elif home in folder.parents and folder.relative_to(home).parts[0].startswith(".claude"):
+        elif holds_below(home, folder) and compared_names(folder)[len(home.parts)].startswith(".claude"):
             records = set(folder.rglob("*.jsonl*")) | set(folder.glob(OF_ONE))
         else:
             continue

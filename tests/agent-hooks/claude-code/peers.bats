@@ -633,3 +633,21 @@ time.sleep(30)' "${lock}" > "${BATS_TEST_TMPDIR}/held" &
     [ "${status}" -eq 0 ]
     [ ! -e "${AREA_GUARD_STATE}/relayed" ]
 }
+
+@test "peers: the summary of a message and the fields of a structured one are judged as its text" {
+    call SendMessage "$(jq -n --arg t "${CLIENT_TEXT}" '{to: "plain", summary: $t, message: "words of my own"}')"
+    denied
+    call SendMessage "$(jq -n --arg t "${CLIENT_TEXT}" \
+        '{to: "plain", message: {type: "shutdown_request", reason: $t}}')"
+    denied
+    call SendMessage "$(jq -n --arg t "${CLIENT_TEXT}" \
+        '{to: "plain", message: {type: "plan_approval_response", request_id: "r1", approve: false, feedback: $t}}')"
+    denied
+}
+
+@test "peers: a summary and a structured message in words of the sender's own pass" {
+    call SendMessage "$(jq -n '{to: "plain", summary: "where the run stands", message: "words of my own"}')"
+    passed
+    call SendMessage "$(jq -n '{to: "plain", message: {type: "shutdown_request", reason: "the work is done"}}')"
+    passed
+}

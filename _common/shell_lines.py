@@ -30,6 +30,54 @@ CONTINUES = set("&|(;")
 FOUND_BY_ZSH = re.compile(r"=([A-Za-z0-9_.+-]+)(?=[\s;&|()<>]|$)")
 
 
+#: What split_punctuated takes at once: blanks, a run of punctuation (the second group), or a word (the third), which
+#: is plain characters, quoted stretches and escaped characters with nothing between them.
+PUNCTUATED = re.compile(r"""([ \t\r\n]+)|([();<>&|]+)|((?:[^ \t\r\n();<>&|'"\\]+|'[^']*'|"[^"\\]*(?:\\.[^"\\]*)*"|\\.)+)""", re.S)
+#: What of a word is quoted or escaped: in '…', in "…", or the character behind a backslash.
+SPELLED = re.compile(r"""'([^']*)'|"([^"\\]*(?:\\.[^"\\]*)*)"|\\(.)""", re.S)
+#: In "…" a backslash is taken away only ahead of another one or of the quote.
+ESCAPED_IN_DOUBLE = re.compile(r"""\\(["\\])""")
+
+
+@functools.lru_cache(maxsize=None)
+def _punctuated(text: str) -> tuple[str, ...]:
+    """split_punctuated, read once for a text."""
+    tokens: list[str] = []
+    at, size, take = 0, len(text), PUNCTUATED.match
+    while at < size:
+        found = take(text, at)
+        if found is None:
+            raise ValueError(_left_open(text[at:]))
+        at = found.end()
+        if found.lastindex == 2:
+            tokens.append(found[2])
+        elif found.lastindex == 3:
+            word = found[3]
+            tokens.append(SPELLED.sub(_meant, word) if "'" in word or '"' in word or "\\" in word else word)
+    return tuple(tokens)
+
+
+def split_punctuated(text: str) -> list[str]:
+    """The tokens shlex gives of `text` with `posix=True, punctuation_chars=True`, `whitespace_split` on and no
+    comment character, and its ValueError where a quote or an escape is left open. shlex reads one character at a
+    time in Python, which on a long line is one of the larger costs of a judgement."""
+    return list(_punctuated(text))
+
+
+def _meant(found: re.Match[str]) -> str:
+    """The characters a quoted or escaped stretch of a word (SPELLED) stands for."""
+    single, double, escaped = found.groups()
+    if double is not None:
+        return ESCAPED_IN_DOUBLE.sub(r"\1", double)
+    return escaped if single is None else single
+
+
+def _left_open(rest: str) -> str:
+    """What shlex says of `rest`, which begins with a quote or a backslash that nothing closes."""
+    trailing = len(rest) - len(rest.rstrip("\\"))
+    return "No escaped character" if rest[0] != "'" and trailing % 2 else "No closing quotation"
+
+
 #: A character with_line_breaks looks at. What stands between two of them goes over as it is, in one piece.
 LOOKED_AT = re.compile(r"""['"\\#($\[=<\n]""")
 

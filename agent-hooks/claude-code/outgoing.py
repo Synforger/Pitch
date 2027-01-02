@@ -144,7 +144,7 @@ from command_folder import CommandFolder  # noqa: E402
 from command_inputs import held_by  # noqa: E402
 from path_forms import resolved  # noqa: E402
 from shell_commands import NESTED, Command, Input, Word, expands, globs, program_of, simple_commands  # noqa: E402
-from shell_lines import with_line_breaks  # noqa: E402
+from shell_lines import split_punctuated, with_line_breaks  # noqa: E402
 from substitution_words import with_read_files_held, with_substitutions_held  # noqa: E402
 from later import later_part, later_pattern  # noqa: E402
 
@@ -155,6 +155,7 @@ beside = later_part("beside")
 bucket_copies = later_part("bucket_copies")
 connected = later_part("connected")
 curl_options = later_part("curl_options")
+device_orders = later_part("device_orders")
 client_files = later_part("client_files")
 gate_checks = later_part("gate_checks")
 jump_hosts = later_part("jump_hosts")
@@ -211,6 +212,8 @@ UPLOAD_REMEDY = "Run from the folder that holds the files, leave localDir out, a
 # or `ids` (`id`, `file_id`, `file-ID`, `fileId`, `documentIDs`). A name that only ends in those
 # letters (`valid`, `android`) is not one.
 ID_KEY = re.compile(r"(?:^|[_-])(?i:ids?)$|[a-z0-9]I[Dd]s?$")
+# The name of an argument that takes a place on this machine, whether or not anything is there yet.
+PLACE_KEY = re.compile(r"path|file|dir|folder|root|dest|cwd|out|target|save|location", re.I)
 # What such a name looks like: one word of printable ASCII. A sentence holds a space, or Japanese.
 HANDLE = re.compile(r"[!-~]+")
 # Keys of a tool's input that name local files whose contents are uploaded.
@@ -450,12 +453,10 @@ def shell_words(command: str) -> list[str]:
     judged = calls.current()
     read = with_substitutions_held(with_read_files_held(with_line_breaks(escaped_dollars.as_split(command)),
                                                         None if judged is None else judged.command))
-    lexer = shlex.shlex(read, posix=True, punctuation_chars=True)
-    lexer.whitespace_split = True
-    lexer.commenters = ""      # with_line_breaks left the comments out: a `#` inside a word (`$#`) is no comment
     words: list[str] = []
     target = False
-    for word in lexer:
+    # with_line_breaks left the comments out: a `#` inside a word (`$#`) is no comment
+    for word in split_punctuated(read):
         if target:
             target = False
             continue
@@ -497,11 +498,16 @@ def strings(value) -> list[str]:
     return []
 
 
-def is_local_path(text: str) -> bool:
-    """An absolute or ~ path on this machine (its folder exists): a name for a local file, not text sent."""
+def is_local_path(text: str, key: str) -> bool:
+    """An absolute or ~ path on this machine, given under the argument `key`: a name for a local file, not text
+    sent. Its folder exists, and either something is there or `key` says it takes a place -- a line that only
+    opens with a slash (`/ and then ...`, `// a comment`) is text."""
     if not text.startswith(("/", "~")) or "\n" in text:
         return False
-    return path_checks.is_dir(Path(os.path.expanduser(text)).parent, untold=False)
+    path = Path(os.path.expanduser(text))
+    if not path_checks.is_dir(path.parent, untold=False):
+        return False
+    return bool(PLACE_KEY.search(key)) or path_checks.exists(path, untold=False)
 
 
 def carried(args: dict) -> tuple[list[str], list[str]]:
@@ -513,7 +519,7 @@ def carried(args: dict) -> tuple[list[str], list[str]]:
 
     def walk(value, key: str = "") -> None:
         if isinstance(value, str):
-            if not is_local_path(value):
+            if not is_local_path(value, key):
                 (handles if ID_KEY.search(key) and HANDLE.fullmatch(value) else texts).append(value)
         elif isinstance(value, dict):
             for k, v in value.items():
@@ -527,18 +533,28 @@ def carried(args: dict) -> tuple[list[str], list[str]]:
 
 
 def local_files(args: dict, cwd: str) -> list[Path]:
-    """Existing local files the call names under a file key (the Artifact `files` map included)."""
+    """Existing local files the call names under a file key (the Artifact `files` map included). A relative
+    name is looked for in the folder the call is typed in, and a source path also under the call's `root`,
+    the base an Artifact's source paths resolve against."""
     found = []
+    root = args.get("root")
+    base = Path(cwd) / os.path.expanduser(root) if isinstance(root, str) and root else None
     for key, value in args.items():
         if key not in FILE_KEYS:
             continue
-        candidates = strings(value)
+        sources, published = strings(value), []
         if isinstance(value, dict):
-            candidates += [k for k in value if isinstance(k, str)]
-        for c in candidates:
+            published = [k for k in value if isinstance(k, str)]
+        named = [(Path(cwd), c) for c in [*sources, *published]]
+        if base:
+            # a map's key is the name a file is published at, and its source too where the entry gives no `from`
+            if isinstance(value, dict):
+                sources = sources + [k for k, v in value.items() if isinstance(v, dict) and "from" not in v]
+            named += [(base, c) for c in sources]
+        for folder, c in named:
             p = Path(os.path.expanduser(c))
-            p = p if p.is_absolute() else Path(cwd) / p
-            if path_checks.is_file(p, untold=True):      # one that cannot be read goes unscanned
+            p = p if p.is_absolute() else folder / p
+            if p not in found and path_checks.is_file(p, untold=True):      # one that cannot be read goes unscanned
                 found.append(p)
     return found
 
@@ -2953,7 +2969,7 @@ def _code_form_sends(words: list[str], stdin, script: tuple[str, str] | None, bo
             return out
         tool, codes = program, [text]
     else:
-        if code_options.hands_code(tool):
+        if code_options.hands_code(tool) or code_options.takes_program(tool):
             codes = [handed.text for handed in code_options.code_words(tool, words[1:])]
         else:
             codes = [words[i + 1] for i, w in enumerate(words[:-1]) if w in UNLISTED_CODE_FLAGS]
@@ -2974,9 +2990,10 @@ def _code_form_sends(words: list[str], stdin, script: tuple[str, str] | None, bo
         return out
     if script is None and tool.startswith("python"):
         out += module_sends(words, send_scan)
-    if stdin and stdin[0] == "text":
+    fed_data = code_options.takes_program(tool)     # what `awk` is fed is what it reads, not what it runs
+    if stdin and stdin[0] == "text" and not fed_data:
         codes.append(stdin[1])
-    elif stdin and stdin[1] == "a heredoc":
+    elif stdin and stdin[1] == "a heredoc" and not fed_data:
         codes += bodies
     for code in codes:
         if tool.startswith("python") and depth < NESTED:
@@ -3016,6 +3033,12 @@ def _code_form_sends(words: list[str], stdin, script: tuple[str, str] | None, bo
                 carried, _ = opened_by(code, python, source, command, folder, sent.code)
             out += [Send(place, code, [], because=because, opens=opens, untold=untold, spoken=handed.text,
                          spoken_opens=handed_opens, carried=carried) for place in places]
+        if "device" in code and "ops" in code:       # the operations the code asks of the phone (device_orders.py)
+            python = tool.startswith("python")
+            if names := device_orders.code_names(code, python, os.environ.get(device_orders.URL_VARIABLE),
+                                                 destinations_read_once(send_scan)):
+                opens, untold = opened_by(code, python, source, command, folder)
+                out += [Send(name, code, [], because=because, opens=opens, untold=untold) for name in names]
     return out
 
 
@@ -3123,6 +3146,8 @@ def other_sends(command: str, cwd: str | CommandFolder, send_scan: Path, *, type
             out += ws_sends(args, stdin, folder, send_scan)
         elif tool == "tmux":
             out += tmux_sends(args)
+        elif tool == "cpc":
+            out += cpc_sends(args, command, send_scan)
         elif tool == "sftp":
             out += sftp_sends(args, stdin, folder, send_scan, values, command)
         elif tool == "osascript":
@@ -3153,10 +3178,15 @@ def peers_module():
 
 
 def peer_send(args: dict) -> list[Send]:
+    """The send of a `SendMessage`: its summary and every string of its message, a text or a structured one (all
+    but its `type`, one of a fixed few)."""
     to, message = args.get("to"), args.get("message")
-    if not (isinstance(to, str) and to.strip() and isinstance(message, str) and message.strip()):
+    if isinstance(message, dict):
+        message = {key: value for key, value in message.items() if key != "type"}
+    said = [text for text in (*strings(args.get("summary")), *strings(message)) if text.strip()]
+    if not (isinstance(to, str) and to.strip() and said):
         return []   # no text travels: a subscription to the receiver going idle
-    return [Send(SESSION + to.strip(), message, [])]
+    return [Send(SESSION + to.strip(), "\n".join(said), [])]
 
 
 def file_send(tool: str, args: dict, cwd: str, send_scan: Path) -> Send | None:
@@ -3245,8 +3275,9 @@ def _line_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: 
         try:
             with replaced_files.reading(rounds, start.paths):
                 found = (curl_sends(rounds, cwd, send_scan, fed, typed_line=command if typed else None)
-                         + other_sends(rounds, cwd, send_scan, typed=typed, fed=fed)
-                         + code_sends(command, cwd, send_scan, depth, from_code, fed, behind=behind))
+                         + other_sends(rounds, cwd, send_scan, typed=typed, fed=fed))
+                found += operation_sends(found, rounds, send_scan)
+                found += code_sends(command, cwd, send_scan, depth, from_code, fed, behind=behind)
         finally:
             _command_lines.reset(above)
         if typed:
@@ -3343,6 +3374,27 @@ def handed_key_sends(command: str, cwd: str | CommandFolder, send_scan: Path, fe
         found = sends("Bash", {"command": text}, cwd, send_scan, depth=1, fed=fed)
     return [Send(send.dest, "", [], addressed="\n".join(filter(None, (send.payload, send.addressed))), keys_only=True)
             for send in found if send.of_shell]
+
+
+def cpc_sends(args: list[str], command: str, send_scan: Path) -> list[Send]:
+    """`cpc device <type> <operation>`, which asks an operation of the operator's phone (device_orders.py)."""
+    prefix = f"{device_orders.URL_VARIABLE}="
+    assigned = [step.removeprefix(prefix).strip("'\"") for line in dict.fromkeys((*_command_lines.get(), command))
+                for step in line_assignments(line, destination_words.known_values(line)) if step.startswith(prefix)]
+    names = device_orders.cpc_names(args, assigned, os.environ.get(device_orders.URL_VARIABLE),
+                                    destinations_read_once(send_scan))
+    unknown = RUNTIME_WORD if any(map(expands, args)) else None
+    return [Send(name, "\n".join(args), [], unknown) for name in names]
+
+
+def operation_sends(found: list[Send], line: str, send_scan: Path) -> list[Send]:
+    """The sends of a command line that ask the phone for an operation, once more under the operation's name."""
+    # Asked in words of its own, so that a call that names no such path loads nothing of device_orders.
+    if not ("device" in line and "ops" in line or any("/device/ops" in send.dest for send in found)):
+        return []
+    named = device_orders.line_names(found, line, os.environ.get(device_orders.URL_VARIABLE), RUNTIME_WORD,
+                                     destinations_read_once(send_scan))
+    return [send._replace(dest=name) for send, name in named]
 
 
 def to_session(to: str, payload: str, event: dict | None) -> str | None:

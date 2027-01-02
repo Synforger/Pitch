@@ -310,7 +310,8 @@ area_marks.keep_unlooked("s2", "*hand", [(pathlib.Path(sys.argv[2], name), 1) fo
                                                    and (.folder | endswith("/out")))'
 }
 
-@test "look-behind: ... and the check in front of an earlier call that is still under way" {
+# checked_in_front — the check in front of an earlier call of the session goes on until `release`.
+checked_in_front() {
     python3 -c 'import sys, time
 sys.path.insert(0, sys.argv[1])
 import after_queue
@@ -319,6 +320,10 @@ open(sys.argv[3], "w").close()
 time.sleep(60)' "${AFTER%/*}" "${PUBLIC}" "${BATS_TEST_TMPDIR}/held.front" > /dev/null 2>&1 3>&- &
     HOLDERS+=($!)
     until [ -e "${BATS_TEST_TMPDIR}/held.front" ]; do sleep 0.05; done
+}
+
+@test "look-behind: ... and the check in front of an earlier call that is still under way" {
+    checked_in_front
     held_back "git status && touch x"
     refusal_kept '.sheets[0] | .call == "toolu_front" and .own and .folder == $public'
 }
@@ -389,6 +394,45 @@ time.sleep(60)' "${AFTER%/*}" "${PUBLIC}" "${BATS_TEST_TMPDIR}/held.front" > /de
     done
     # none of them was made here: what the calls passed by still waits
     [ "$(sheets | wc -l)" -ge "${waiting}" ]
+}
+
+# asks_about <tool> <input as JSON> — the entry guard is asked about a call of another tool than Bash.
+asks_about() {
+    run hook_entry "${HOOK}" <<< "$(jq -n --arg t "$1" --argjson i "$2" --arg c "${PUBLIC}" \
+        '{session_id: "s1", tool_name: $t, tool_input: $i, cwd: $c, hook_event_name: "PreToolUse",
+          tool_use_id: "toolu_about"}')"
+}
+
+@test "look-behind: a search or a fetch on the web waits for no look, of its session or of another" {
+    local lookup lookups=('WebSearch {"query": "a desk clock"}'
+        'WebFetch {"url": "https://example.com/clock", "prompt": "the size"}')
+    read_in "${ACME}/received/notes.md" s2
+    hold s1
+    hold s2
+    left_text a.md
+    SESSION=s2 left_text b.md
+    for lookup in "${lookups[@]}"; do
+        GUARD_LOOK_WAIT_S=0 GUARD_LOOK_BEFORE_S=0.01 asks_about "${lookup%% *}" "${lookup#* }"
+        [[ "${output}" != *"still being looked at"* ]] || { echo "held: ${lookup}"; return 1; }
+    done
+    # a send of another tool to people still waits, as its words may be what a look is about to tell of
+    GUARD_LOOK_WAIT_S=0 GUARD_LOOK_BEFORE_S=0.01 asks_about Artifact '{"file_path": "a.md"}'
+    denied "still being looked at"
+}
+
+@test "look-behind: ... and is held by the check in front of an earlier call, and stopped once for what a look found" {
+    hold s1
+    worded toolu_1
+    passed
+    release
+    looked
+    asks_about WebSearch '{"query": "a desk clock"}'
+    denied "there is something to act on"
+    asks_about WebSearch '{"query": "a desk clock"}'
+    [[ "${output}" != *"something to act on"* ]]
+    checked_in_front
+    GUARD_LOOK_WAIT_S=0 GUARD_LOOK_BEFORE_S=0.01 asks_about WebSearch '{"query": "a desk clock"}'
+    denied "still being looked at"
 }
 
 @test "look-behind: ... and a send waits where it carries a file a look may list, or its words may not tell which" {
@@ -511,7 +555,8 @@ time.sleep(60)' "${AFTER%/*}" "${PUBLIC}" "${BATS_TEST_TMPDIR}/held.front" > /de
     git -C "${ACME}/repo" -c user.name=t -c user.email=t@example.invalid -c core.hooksPath=/dev/null commit -qm one
     read_in "${BOLT}/n.md"
     # no folder above the repository is spelled for a walk: the clean file is in no list made before the call
-    command="G=\$(echo ${ACME}/g.txt); P=\$(echo ${ACME}/repo/one/kept.txt); rm \"\$G\" \"\$P\""
+    # what `command` runs is not read before the call; a plain `echo` is, and the removal is refused there
+    command="G=\$(command echo ${ACME}/g.txt); P=\$(command echo ${ACME}/repo/one/kept.txt); rm \"\$G\" \"\$P\""
     hold s1
     began
     about_to "${command}"

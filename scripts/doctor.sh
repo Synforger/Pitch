@@ -356,8 +356,10 @@ if [ "${1:-}" = "--machine" ]; then
     REPOS_GLOB=""
     # shellcheck source=/dev/null
     [ -f "${conf}" ] && . "${conf}"
+    inside="$(python3 "${GUARD_ROOT}/scripts/_internal/machine_repos.py" "${corpus}" --with-exempt)" \
+        || { echo "error: the repositories inside the areas could not be listed: nothing was checked" >&2; exit 2; }
     outside="$({
-        python3 "${GUARD_ROOT}/scripts/_internal/machine_repos.py" "${corpus}" --with-exempt
+        [ -z "${inside}" ] || printf '%s\n' "${inside}"
         # shellcheck disable=SC2086 — the glob is the point
         for repo in ${REPOS_GLOB:-}; do printf -- '-\t%s\n' "${repo}"; done
         if [ -n "${AGENT_PLATFORM_ROOT:-}" ]; then

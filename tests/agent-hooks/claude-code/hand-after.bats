@@ -1169,8 +1169,17 @@ PY
 }
 
 @test "hand-after: the signature Claude Code keeps of its limits is not looked at, and a file of its name that says more is" {
+    signature_looked_at policy-limits.json.signature.json
+}
+
+@test "hand-after: ... and so is the one it keeps of the settings it was handed" {
+    signature_looked_at remote-settings.json.signature.json
+}
+
+# signature_looked_at <name> — of the files of that name, the signature alone in a config folder is not told.
+signature_looked_at() {
     key_scan_stand_in
-    local value="FAKE""KEY-6" work="${H}/.claude-work" other="${H}/.claude-other" name=policy-limits.json.signature.json
+    local value="FAKE""KEY-6" work="${H}/.claude-work" other="${H}/.claude-other" name="$1"
     local twice="${H}/.claude-twice" long="${H}/.claude-long"
     mkdir -p "${work}" "${other}" "${twice}" "${long}"
     began
@@ -1491,7 +1500,8 @@ spelled_call() {
     printf 'keep\n' > "${ACME}/repo/kept.txt"
     git -C "${ACME}/repo" add kept.txt
     git -C "${ACME}/repo" -c user.name=t -c user.email=t@example.invalid -c core.hooksPath=/dev/null commit -qm one
-    SESSION=s3 spelled_call "${OUT}" "P=\$(echo ${ACME}/repo/kept.txt); rm \"\$P\""
+    # what `command` runs is not read before the call; a plain `echo` is, and the removal is refused there
+    SESSION=s3 spelled_call "${OUT}" "P=\$(command echo ${ACME}/repo/kept.txt); rm \"\$P\""
     reported
     [[ "${output}" == *"[removed] ${ACME}/repo/kept.txt"* ]]
 }

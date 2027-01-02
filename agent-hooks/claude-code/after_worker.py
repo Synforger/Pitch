@@ -21,10 +21,14 @@ from types import ModuleType
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parents[1] / "_common"))
 
 import after_found  # noqa: E402
 import after_queue  # noqa: E402
+import judging_git  # noqa: E402
 
+#: Set in a worker alone: its looks are timed (look_clock.py). A look made in front of a call is not.
+clocked = False
 IDLE_S = float(os.environ.get("GUARD_LOOK_IDLE_S", "10"))
 STEP_S = 0.1
 #: How long the sheets of one session, taken one after another, go ahead of an older sheet of another: half the
@@ -73,6 +77,8 @@ def log(words: str) -> None:
 def _as_called(sheet: dict, *, wide: bool) -> Iterator[None]:
     """With the variables the call of the sheet ran with, and with `wide` the longer limits of the walks and checks."""
     before = dict(os.environ)
+    # this process judges one sheet after another: what a repository's settings held for the last one is read anew
+    judging_git.forget()
     # a variable the call ran without is not lent to it by the process that looks
     for name in after_queue.environment():
         if name not in sheet["env"]:
@@ -89,11 +95,28 @@ def _as_called(sheet: dict, *, wide: bool) -> Iterator[None]:
         os.environ.update(before)
 
 
-def look(sheet: dict, *, wide: bool, limit_s: float) -> int:
+@contextlib.contextmanager
+def _timed(kind: str, put_ns: int | None) -> Iterator[None]:
+    """In a worker, keep the clock of what runs inside, and save it however that ends."""
+    if not clocked:
+        yield
+        return
+    import hand_after
+    import look_clock
+    hand_after.clock = clock = look_clock.LookClock(kind, put_ns)
+    try:
+        yield
+    finally:
+        hand_after.clock = None
+        clock.save(after_queue.FOLDER)
+
+
+def look(sheet: dict, *, wide: bool, limit_s: float, put_ns: int | None = None) -> int:
     """Make the look a sheet asks for, with the variables its call ran with, and keep what it finds; how many files
-    it put off for the time. With `wide`, the walks and checks have the longer limits."""
+    it put off for the time. With `wide`, the walks and checks have the longer limits. `put_ns` is when the sheet
+    was put, for the clock."""
     import handed
-    with _as_called(sheet, wide=wide):
+    with _as_called(sheet, wide=wide), _timed("look", put_ns):
         try:
             refused, notes, put_off = handed.look(sheet, limit_s=limit_s)
             after_found.keep(sheet["session"], refused, notes, sheet["env"])
@@ -103,7 +126,8 @@ def look(sheet: dict, *, wide: bool, limit_s: float) -> int:
             after_found.forget()
 
 
-def look_apart(sheet: dict, *, wide: bool, limit_s: float = LOOK_LIMIT_S, hard_s: float = LOOK_HARD_S) -> str:
+def look_apart(sheet: dict, *, wide: bool, limit_s: float = LOOK_LIMIT_S, hard_s: float = LOOK_HARD_S,
+               put_ns: int | None = None) -> str:
     """`look` in a forked child, so that nothing it loads or reads stays here; DONE, CUT, STALLED (cut with not one
     file finished) or BROKE. The child puts off what it has not reached after `limit_s` and is ended after `hard_s`.
     Where no child can be forked, the look is made here."""
@@ -119,7 +143,7 @@ def look_apart(sheet: dict, *, wide: bool, limit_s: float = LOOK_LIMIT_S, hard_s
         for opened in back or ():
             os.close(opened)
         try:
-            if not look(sheet, wide=wide, limit_s=limit_s):
+            if not look(sheet, wide=wide, limit_s=limit_s, put_ns=put_ns):
                 return DONE
             return STALLED if _stalled() else CUT
         except Exception:  # noqa: BLE001 -- a look that breaks is counted against its sheet
@@ -135,7 +159,7 @@ def look_apart(sheet: dict, *, wide: bool, limit_s: float = LOOK_LIMIT_S, hard_s
         signal.signal(signal.SIGALRM, signal.SIG_DFL)
         signal.setitimer(signal.ITIMER_REAL, hard_s)
         status = 0
-        if look(sheet, wide=wide, limit_s=limit_s):
+        if look(sheet, wide=wide, limit_s=limit_s, put_ns=put_ns):
             status = STALLED_STATUS if _stalled() else CUT_STATUS
         if back is not None:
             _send_back(hand_after, back)
@@ -177,7 +201,7 @@ def _check_ahead(hand_after: ModuleType, sheets: list[dict]) -> None:
     try:
         signal.signal(signal.SIGALRM, signal.SIG_DFL)
         signal.setitimer(signal.ITIMER_REAL, 4 * AHEAD_S)     # for a step that does not come back
-        with _as_called(sheets[0], wide=True):
+        with _as_called(sheets[0], wide=True), _timed("ahead", None):
             hand_after.check_ahead(sheets, limit_s=AHEAD_S)
         _send_back(hand_after, back)
     except BaseException:  # noqa: BLE001 -- the child ends here whatever happened
@@ -196,7 +220,7 @@ def _take_back(hand_after: ModuleType, back: tuple[int, int]) -> None:
 def finish(name: str, sheet: dict, *, wide: bool) -> str:
     """Make the look of a taken sheet and take the sheet where it ends: removed, put to wait again, or given up and
     told. The caller holds its lock."""
-    ended = look_apart(sheet, wide=wide)
+    ended = look_apart(sheet, wide=wide, put_ns=int(name.partition("-")[0]))
     if ended == DONE:
         take_down(name, sheet)
     elif ended == BROKE:
@@ -445,11 +469,13 @@ def _left_to_others(key: int) -> dict[str, str] | None:
 
 
 def main() -> int:
+    global clocked
     key, stamp = after_queue.key(after_queue.environment()), _code_stamp()
     if (held := after_queue.slot(key)) is None:
         return 0
     try:
         _preload()
+        clocked = True
         _sweep()
         give_way_to = _serve(key, stamp)
     except Exception:  # noqa: BLE001 -- nobody reads this process's output

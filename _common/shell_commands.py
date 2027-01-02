@@ -28,15 +28,20 @@ A file the line feeds a command (`< f`) is named as the line sets its variables 
 from __future__ import annotations
 
 import functools
+import itertools
 import os
 import re
 import shlex
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 from typing import NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "agent-hooks" / "claude-code"))
 from programs import registry  # noqa: E402
+import glob_qualifiers  # noqa: E402
+import git_program_settings  # noqa: E402
+from path_forms import base_name  # noqa: E402
 from command_inputs import (A_PIPE, GROUPS, HEADS, LEADS, NUMBERED, PIPES, UNFILLED, Input, descriptors_of, fed_groups,
                             held_by, innermost, joined, piped_from, program_at, read_input)
 
@@ -86,7 +91,7 @@ def _verb_runners() -> dict[str, tuple[str, int]]:
 def verb_words(words: list[str]) -> int:
     """How many words from the start of `words` stand before the command a program runs after its verb
     (see _verb_runners); 0 where it runs none."""
-    verb, taken = _verb_runners().get(os.path.basename(words[0]), (None, 0))
+    verb, taken = _verb_runners().get(base_name(words[0]), (None, 0))
     before = 2 + taken
     return before if words[1:2] == [verb] and len(words) > before else 0
 
@@ -128,7 +133,7 @@ def subcommand_words(words: list[str]) -> tuple[int, list[str]]:
     """(how many words from the start of `words` stand before the command a program runs after its
     subcommand or as a package, the command lines its options hand over). 0 where the program stays:
     another subcommand, no command, or a file it runs itself (`runs_files`: `uv run x.py`)."""
-    name = os.path.basename(words[0])
+    name = base_name(words[0])
     if name not in _subcommand_runners():
         return 0, []
     lines: list[str] = []
@@ -210,7 +215,7 @@ SPECIAL_PARAMETER = frozenset("@*#?$!-0123456789")
 PLAIN_IN_WORD = re.compile(r"""[^ \t\n;&|()<>\['"\\$`]+""")
 PLAIN_IN_DOUBLE = re.compile(r"""[^"\\$`]+""")
 # What opens a command line inside a word.
-INNER_OPENS = re.compile(r"\$\(|`|[<>]\(")
+INNER_OPENS = re.compile(r"\$\(|`|[<>]\(|[^ \t\r\n;&|(<>$=]\(|-\d*>\(")
 # How deep a command line inside a command line is followed.
 NESTED = 4
 # What makes a word known only as the command runs, for a word whose quoting is not known, and a
@@ -252,6 +257,20 @@ class Word(str):
         word.found = found
         word.bare = bare
         return word
+
+
+def whole_words(words: Sequence[str]) -> tuple | None:
+    """All a reader can tell of `words`, as a key to keep an answer by, a Word being more than its letters; None where
+    one is of another kind of string, which may hold more."""
+    told: list[object] = []
+    for word in words:
+        if type(word) is str:
+            told.append(word)
+        elif type(word) is Word:
+            told.append((str(word), word.expands, word.globs, word.found, word.bare))
+        else:
+            return None
+    return tuple(told)
 
 
 class _CommandFields(NamedTuple):
@@ -411,24 +430,77 @@ def _fed_to_calls(commands: list[Command], functions: set[str]) -> dict[str, lis
     return heard
 
 
+#: Stands behind the `(` of each command line with_inner_first writes ahead: blanks the shell passes over, in an
+#: order drawn by this process, so no command and no script holds it before the guard writes it.
+WRITTEN_MARK = "".join(" \t"[byte >> bit & 1] for byte in os.urandom(3) for bit in range(8))
+
+
 def with_inner_first(line: str, depth: int = 0) -> str:
     """The line with each command line inside its words (a substitution that runs, also within double
     quotes and an unquoted heredoc body) written once more, in parentheses, ahead of the command that
     holds it: for a reader that takes quoted text as one word. Nothing of the line is left out, and
-    the parentheses give back the folder and the variables, as a substitution does. A line this
-    reader cannot read is returned as it is."""
+    the parentheses give back the folder and the variables, as a substitution does. What this wrote ahead
+    of a command already (WRITTEN_MARK), running as the line reaches it (_runs_as_reached), is not written
+    again: a line read through here twice holds each command line once. The same words typed ahead run a
+    second time, on what the first run left, so they are no stand-in. A line this reader cannot read is
+    returned as it is."""
     if depth >= NESTED or not INNER_OPENS.search(line):
         return line
+    held: list[tuple[int, str]] = []
+    places: list[tuple[int, int]] = []
+    try:
+        tokens = _tokens(line, held, places)
+    except ValueError:
+        return line
+    out, done, brackets = [], 0, None
+    # in the order of the commands that hold them
+    for start, codes in itertools.groupby(held, key=lambda each: each[0]):
+        written = "".join(f" ( {WRITTEN_MARK}{with_inner_first(code, depth + 1)}\n); " for _, code in codes)
+        if line.endswith(written, 0, start):
+            if brackets is None:     # where each `(` read as one stands, by its place in the line
+                brackets = {begin: at for at, ((begin, _), token) in enumerate(zip(places, tokens))
+                            if token == ("control", "(")}
+            at = brackets.get(start - len(written) + 1)
+            if at is not None and _runs_as_reached(tokens, at):
+                continue
+        out += [line[done:start], written]
+        done = start
+    return "".join(out) + line[done:]
+
+
+def holds_inner(line: str) -> bool:
+    """Whether a command line stands inside a word of the line: what with_inner_first writes ahead."""
     held: list[tuple[int, str]] = []
     try:
         _tokens(line, held)
     except ValueError:
-        return line
-    out, done = [], 0
-    for start, code in held:     # in the order of the commands that hold them
-        out += [line[done:start], f" ( {with_inner_first(code, depth + 1)}\n); "]
-        done = start
-    return "".join(out) + line[done:]
+        return False
+    return bool(held)
+
+
+#: The reserved words a command follows at once, on the same line.
+AHEAD_OF_A_COMMAND = frozenset({"!", "{", "do", "elif", "else", "if", "then", "until", "while"})
+
+
+def _runs_as_reached(tokens: list[tuple], at: int) -> bool:
+    """Whether the subshell the `(` at token `at` opens runs as the line reaches it, bound to nothing ahead of it: at the
+    start of the line, after `;`, `&` or a reserved word a command follows, and on a new line after one that ended in a
+    word or a redirection. Not after `&&`, `||` or a pipe, where it runs on a condition or is fed, and not where it may be
+    a function's body or stand where a `case` takes a pattern. A `(` ahead of it is looked past."""
+    before, new_line = at - 1, False
+    while before >= 0 and (tokens[before][0] in ("break", "inner") or tokens[before] == ("control", "(")):
+        new_line = new_line or tokens[before][0] == "break"
+        before -= 1
+    if before < 0:
+        return True
+    kind = tokens[before][0]
+    if kind == "control":
+        # `;&` and `;;&` are read as two operators, and a `case` pattern follows them
+        ends_a_case = tokens[before][1] == "&" and tokens[max(before - 1, 0)] in (("control", ";"), ("control", ";;"))
+        return tokens[before][1] in (";", "&") and not ends_a_case
+    if kind == "word" and (tokens[before][1] == "in" or ("word", "function") in tokens[max(before - 1, 0):before + 1]):
+        return False
+    return new_line or (kind == "word" and tokens[before][1] in AHEAD_OF_A_COMMAND)
 
 
 def _run(words: list[Word], stdin: tuple[str, str] | None, depth: int, values: dict[str, str],
@@ -464,52 +536,68 @@ def _tokens(line: str, held: list[tuple[int, str]] | None = None,
     return list(tokens)
 
 
-#: From this length on a split keeps where it can be gone on from, and the last of those splits are looked at.
-RESUMABLE = 2000
-EARLIER_SPLITS = 8
-#: (line, where it can be gone on from, tokens, held, places) of the last long lines split. A place to go on from is
-#: (the position, how many tokens, held and places stood there, the `{` open there).
-_earlier: list[tuple[str, list[tuple[int, int, int, int, int]], list, list, list]] = []
+class _Stretch(NamedTuple):
+    """What a split read from one line start it can be gone on from to the next such start: its text, its tokens, the
+    command lines inside and where each token stands (both counted from the stretch's own start), and the `{` open
+    after it."""
+
+    text: str
+    tokens: tuple[tuple, ...]
+    held: tuple[tuple[int, str], ...]
+    places: tuple[tuple[int, int], ...]
+    braces: int
+
+
+#: The stretches read, by the `{` open where one starts, whether it heads its text, and its first line. A stretch is
+#: kept only where nothing but its own text and that state decided what it gave (_split), so any line that holds it in
+#: the same state takes it as read.
+_stretches: dict[tuple[int, bool, str], list[_Stretch]] = {}
+#: The characters of text kept as stretches, and how many are kept before all are dropped: a process that outlives one
+#: call does not grow without end. The longest command met keeps about half a million.
+_kept_size = [0]
+STRETCHES_KEPT_CHARS = 2_000_000
 #: How far into the text of the split under way the looking for the closing of an arithmetic has read, one past its
-#: end where none was found. A line start before there is no place to go on from: what another text holds behind it
-#: may make another thing of what was opened.
+#: end where none was found. A line start before there ends no stretch: what another text holds behind it may make
+#: another thing of what was opened.
 _looked = [0]
+#: Whether the split under way has asked of the whole text before a place (begins_word): what it read since the last
+#: line start then hangs on what stands before the stretch.
+_looked_behind = [False]
 
 
-def _read_before(line: str) -> tuple[list, list, list, list, int, int]:
-    """What an earlier split read of the longest head this line shares with it: (the places to go on from, tokens,
-    held, places, the position to go on from, the `{` open there). A head ends where a line does, past all that was read
-    ahead of it, so what was read of it does not hang on what follows."""
-    best = None
-    for before, resumable, tokens, held, places in _earlier:
-        low, high = 0, len(resumable)
-        while low < high:     # a head that is shared has every shorter one shared too
-            middle = (low + high) // 2
-            end = resumable[middle][0]
-            if line[:end] == before[:end]:
-                low = middle + 1
-            else:
-                high = middle
-        if low and (best is None or resumable[low - 1][0] > best[0][-1][0]):
-            best = resumable[:low], tokens, held, places
-    if best is None:
-        return [], [], [], [], 0, 0
-    resumable, tokens, held, places = best
-    at, read, inside, stood, braces = resumable[-1]
-    return resumable, tokens[:read], held[:inside], places[:stood], at, braces
+def _stretch_at(line: str, at: int, braces: int) -> _Stretch | None:
+    """The stretch kept that stands at the line start `at` of `line`, `braces` being open there; None where none does."""
+    end = line.find("\n", at)
+    if end < 0:
+        return None
+    for stretch in _stretches.get((braces, at == 0, line[at:end + 1]), ()):
+        if line.startswith(stretch.text, at):
+            return stretch
+    return None
+
+
+def _keep_stretch(stretch: _Stretch, braces: int, heads: bool) -> None:
+    """Keep what was read of a stretch that `braces` were open ahead of and that `heads` its text or not."""
+    if _kept_size[0] > STRETCHES_KEPT_CHARS:
+        _stretches.clear()
+        _kept_size[0] = 0
+    _kept_size[0] += len(stretch.text)
+    first = stretch.text[:stretch.text.index("\n") + 1]
+    _stretches.setdefault((braces, heads, first), []).append(stretch)
 
 
 @functools.lru_cache(maxsize=None)
 def _split(line: str) -> tuple[tuple[tuple, ...], tuple[tuple[int, str], ...], tuple[tuple[int, int], ...]]:
     """What _tokens gives of a line: its tokens, the command lines inside and where each token stands. A line is
-    split once, however many readers ask: none of them changes a token. A long line that begins as one split before
-    is read on from the last line start they share (_read_before): the readers ask for the same script again with
-    one command of it changed."""
+    split once, however many readers ask: none of them changes a token. The readers ask for the same script again with
+    commands of it changed, moved or written ahead, so what stands between two line starts is read once for all the
+    lines that hold it (_Stretch)."""
     size = len(line)
-    resumable, tokens, held, places, at, braces = _read_before(line) if size >= RESUMABLE else ([], [], [], [], 0, 0)
-    if size >= RESUMABLE:
-        _earlier.insert(0, (line, resumable, tokens, held, places))     # kept also where the rest cannot be read
-        del _earlier[EARLIER_SPLITS:]
+    tokens: list[tuple] = []
+    held: list[tuple[int, str]] = []
+    places: list[tuple[int, int]] = []
+    at = braces = 0
+    cases = 0       # the `case`s open: no stretch ends inside one
     _looked[0] = 0
     inner: list[str] = []
     pending: list[tuple[bool, str, bool, list]] = []   # (tabs stripped, delimiter, quoted, body)
@@ -523,6 +611,22 @@ def _split(line: str) -> tuple[tuple[tuple, ...], tuple[tuple[int, str], ...], t
         if opened is not None:
             held.extend((opened, code) for code in codes)
 
+    # where the simple command starts, for what the qualifiers of its globs run: their parentheses end no command
+    whole: int | None = None
+    parens: list[bool] = []       # for each `(` open, whether it is glued to a pattern, as a glob's is
+
+    def hold_qualified(paren: int) -> None:
+        held.extend((whole if whole is not None else paren, code) for code in _qualifier_codes(line, paren))
+
+    # a line start where a stretch may begin: (the place, how many tokens, held and places stand there, the `{` open)
+    begins = (0, 0, 0, 0, 0)
+    _looked_behind[0] = False
+    while stretch := _stretch_at(line, at, braces):
+        tokens.extend(stretch.tokens)
+        held.extend((at + where, code) for where, code in stretch.held)
+        places.extend((at + start, at + end) for start, end in stretch.places)
+        at, braces = at + len(stretch.text), stretch.braces
+        begins = (at, len(tokens), len(held), len(places), braces)
     while at < size:
         char = line[at]
         if char in " \t":
@@ -533,18 +637,20 @@ def _split(line: str) -> tuple[tuple[tuple, ...], tuple[tuple[int, str], ...], t
             continue
         if opened is None and char not in "\n#":
             opened = at
+        if whole is None and char not in "\n#;&|()":
+            whole = at
         begun = at
         if char == "\n":
             at = _bodies(line, at + 1, pending, inner) if pending else at + 1
             # a body's substitutions run before the command that opened it, whatever follows on that line
             opened = opened if fed is None else fed
             hold(inner)
-            opened = fed = None
+            opened = fed = whole = None
             pending = []
             tokens += [*(("inner", code) for code in inner), ("break",)]   # the bodies' command is still open
             inner.clear()
             head, target = True, False
-        elif char == "#" and at >= reckoned:
+        elif char == "#" and at >= reckoned and not glob_qualifiers.opens_flags(line, at):
             end = line.find("\n", at)
             at = size if end < 0 else end
         elif at < reckoned and line.startswith("<<", at):
@@ -552,6 +658,7 @@ def _split(line: str) -> tuple[tuple[tuple, ...], tuple[tuple[int, str], ...], t
             at += 2
         elif char in "<>" and line[at + 1:at + 2] == "(":
             end = _closing(line, at + 2)
+            hold_qualified(at + 1)      # `f<1-9>(e:cmd:)`: the `>` of the range stands ahead of the `(`
             tokens += [("word", Word(line[at:end + 1], expands=True)), ("inner", line[at + 2:end])]
             hold([line[at + 2:end]])
             at = end + 1
@@ -578,6 +685,15 @@ def _split(line: str) -> tuple[tuple[tuple, ...], tuple[tuple[int, str], ...], t
         elif char in ";&|()" and (op := next((c for c in CONTROLS if line.startswith(c, at)), None)):
             if op == "(" and at >= reckoned:
                 reckoned = arithmetic_end(line, at) or reckoned
+                if reckoned <= at:
+                    hold_qualified(at)
+            if op == "(":
+                parens.append(glob_qualifiers.may_open(line, at))
+                in_word = parens[-1]
+            else:
+                in_word = op == ")" and bool(parens) and parens.pop()
+            if not in_word:
+                whole = None
             tokens.append(("control", op))
             at += len(op)
             opened = None
@@ -599,6 +715,8 @@ def _split(line: str) -> tuple[tuple[tuple, ...], tuple[tuple[int, str], ...], t
                 else:
                     places.append((front, front + 1) if part == "{" else (front, back))
                     front += 1
+                if head and not target and part.bare in ("case", "esac"):
+                    cases = cases + 1 if part.bare == "case" else max(cases - 1, 0)
                 if not target:
                     # `function f {` and `repeat 3 {`: the head stands past the word after theirs.
                     head = part in HEADS or tokens[-2:-1] in ([("word", "function")], [("word", "repeat")])
@@ -608,11 +726,53 @@ def _split(line: str) -> tuple[tuple[tuple, ...], tuple[tuple[int, str], ...], t
             inner.clear()
             word_end = at
         places += [(begun, at)] * (len(tokens) - len(places))
-        # a line start all of whose head is read: past every look ahead, and short of the end of the text, where a
-        # heredoc's body that is not closed ends
-        if char == "\n" and _looked[0] <= at < size:
-            resumable.append((at, len(tokens), len(held), len(places), braces))
+        # A line start where a stretch ends and the next begins: past every look ahead, out of every arithmetic and
+        # `case`, and short of the end of the text, where a heredoc's body that is not closed ends. Every other thing the
+        # loop carries is back where it began: no command is open, no heredoc waits and no command line is held aside.
+        if char == "\n" and _looked[0] <= at < size and reckoned <= at and not cases:
+            if not _looked_behind[0]:
+                where, first_token, first_held, first_place, open_before = begins
+                _keep_stretch(_Stretch(
+                    line[where:at], tuple(tokens[first_token:]),
+                    tuple((opening - where, code) for opening, code in held[first_held:]),
+                    tuple((start - where, end - where) for start, end in places[first_place:]), braces),
+                    open_before, where == 0)
+            _looked_behind[0] = False
+            while stretch := _stretch_at(line, at, braces):
+                tokens.extend(stretch.tokens)
+                held.extend((at + opening, code) for opening, code in stretch.held)
+                places.extend((at + start, at + end) for start, end in stretch.places)
+                at, braces = at + len(stretch.text), stretch.braces
+            begins = (at, len(tokens), len(held), len(places), braces)
     return tuple(tokens), tuple(sorted(held, key=lambda each: each[0])), tuple(places)
+
+
+def _unquoted(text: str) -> str:
+    """`text` as the shell leaves it once it takes the quotes out, blanks and operators kept."""
+    out: list[str] = []
+    at = 0
+    while at < len(text):
+        word, end = _word(text, at, [])
+        out.append(str(word))
+        if end == at:       # a blank or an operator, where no word goes on
+            out.append(text[at])
+            end += 1
+        at = end
+    return "".join(out)
+
+
+def _qualifier_codes(line: str, at: int) -> list[str]:
+    """The command lines zsh runs where the `(` at `at` opens the qualifiers of a glob (glob_qualifiers)."""
+    if not glob_qualifiers.may_open(line, at):
+        return []
+    try:
+        end = _closing(line, at + 1, code=False)
+        codes = glob_qualifiers.codes(_unquoted(line[at + 1:end]))
+    except ValueError:
+        _looked[0] = max(_looked[0], len(line) + 1)     # `line` may be a part of the text being split
+        return []
+    _looked[0] = max(_looked[0], end + 1)
+    return codes
 
 
 def _braced(word: Word, head: bool, opened: int) -> tuple[list[tuple[Word, bool]], int]:
@@ -874,9 +1034,12 @@ def begins_word(line: str, at: int) -> bool:
             return True         # a backslash at the end of a comment is a letter of it
     if at == 0:
         return True
-    if line[at - 1] not in BEFORE_WORD or _escaped(line, at - 1):
+    if line[at - 1] not in BEFORE_WORD or _escaped(line, at - 1) or glob_qualifiers.opens_flags(line, at):
         return False
-    return line[at - 1] != ")" or not _closes_in_word(line[:at])
+    if line[at - 1] != ")":
+        return True
+    _looked_behind[0] = True        # the bracket that `)` closes is searched for in all that stands before
+    return not _closes_in_word(line[:at])
 
 
 def _escaped(line: str, at: int) -> bool:
@@ -1285,7 +1448,7 @@ def _program_of(words: list[Word]) -> tuple[list[Word], list[str], list[list[Wor
     rest = words[at:]
     if not rest or rest[0] in HEADERS or rest[0] in ENDS:
         return [], lines, tests
-    name = os.path.basename(rest[0])
+    name = base_name(rest[0])
     if name in ("eval", "trap"):
         code = rest[1:] if name == "eval" else _trap_action(rest[1:])
         if code and not any(expands(w) for w in code):
@@ -1360,8 +1523,8 @@ def _joined(name: str, words: list[Word]) -> tuple[list[Word], list[str], list[l
 
 def run_lines(name: str, words: list[Word], before: list[Word]) -> list[str]:
     """The command lines a program that stays itself hands to a shell by words of its own (`git rebase -x <line>`,
-    `git -c core.editor=<line>`, `GIT_EDITOR=<line> git commit`), from the `runs_lines` entries of the program
-    table. `before` are the words in front of the program. A line run in a folder the program's options name is
+    `git -c core.editor=<line>`, `git config core.editor <line>`, `GIT_EDITOR=<line> git commit`), from the
+    `runs_lines` entries of the program table. `before` are the words in front of the program. A line run in a folder the program's options name is
     written behind a `cd` to it."""
     entries = registry.entries(name, "runs_lines")
     if not entries:
@@ -1393,18 +1556,21 @@ def run_lines(name: str, words: list[Word], before: list[Word]) -> list[str]:
     for setting, _ in settings:
         key, _, value = setting.partition("=")
         named = bool(sub) and key.lower() == f"{always.get('alias_setting')}{sub}".lower()
-        if re.fullmatch(always.get("setting", "(?!)"), key, re.I):
-            lines.append(value)
-        elif value.startswith(("!", "/")) and re.fullmatch(always.get("helper_setting", "(?!)"), key, re.I):
-            if not re.fullmatch(always.get("idle_helper", "(?!)"), value.removeprefix("!")):
-                lines.append(f"{value.removeprefix('!')} {always.get('helper_word')}")
-        elif value.startswith("!") and re.fullmatch(always.get("bang_setting", "(?!)"), key, re.I):
-            # The words after an alias are added to its line.
-            lines.append(f"{value[1:]} {shlex.join(rest)}".rstrip() if named else value[1:])
+        if (line := git_program_settings.line_of(always, key, value)) is not None:
+            # The words after an alias the call runs are added to its line.
+            bang = named and value.startswith("!")
+            lines.append(f"{line} {shlex.join(rest)}".rstrip() if bang else line)
         elif named:
             # A plain alias is a subcommand of the program, which keeps the call's other options and settings.
             kept = [word for other, spelled in settings if other != setting for word in spelled]
             whole.append(f"{shlex.join([words[0], *own, *kept])} {value} {shlex.join(rest)}".rstrip())
+    # A setting the call writes runs its line when git comes to it: the line is judged as this call's own.
+    if sub and sub == always.get("setting_subcommand"):
+        tables = (registry.words_of(name, "writes", key, subcommand=sub)
+                  for key in ("read_words", "write_words", "options_with_value"))
+        if written := git_program_settings.written_by_config(rest, *tables):
+            if (line := git_program_settings.line_of(always, *written)) is not None:
+                lines.append(line)
     for entry in entries:
         if sub in entry.get("subcommands", ()):
             lines += _entry_lines(entry, rest)

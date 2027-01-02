@@ -122,6 +122,43 @@ refused_each() {
     done
 }
 
+# prefix_scripts — a Python file that fetches, a shell file that pushes, and the shapes a test script runs them in.
+prefix_scripts() {
+    printf 'import subprocess\nsubprocess.run(["git", "fetch", "origin"])\n' > "${PERSONAL}/fetch.py"
+    printf 'git push origin main\n' > "${PERSONAL}/push.sh"
+    printf 'run() { python3 fetch.py; }\nPATH="$PWD/stubs:$PATH" WAIT=0 run\n' > "${PERSONAL}/function.sh"
+    printf 'run() { git push origin main; }\nPATH="$PWD/stubs:$PATH" run\n' > "${PERSONAL}/function-push.sh"
+}
+
+@test "send program variables: a variable in front of the call that reaches the send is refused, through a function or a script" {
+    prefix_scripts
+    local line
+    for line in 'bash function.sh' 'bash function-push.sh' 'PATH=/x python3 fetch.py' 'env PATH=/x python3 fetch.py' \
+                'PATH=/x bash push.sh' 'export PATH=/x; python3 fetch.py' 'run() { git push origin main; }; PATH=/x run'; do
+        bash_in "${PERSONAL}" "${line}"
+        denied "sends with PATH set" || { echo "not refused: ${line}: ${output}"; return 1; }
+    done
+}
+
+@test "send program variables: a variable in front of a function, or set before its call, reaches what the function runs" {
+    prefix_scripts
+    local body='f() { git push origin main; }' line
+    printf '%s\ng() { f; }\nPATH=/x g\n' "${body}" > "${PERSONAL}/chain.sh"
+    printf '%s\nexport PATH=/x\nf\n' "${body}" > "${PERSONAL}/moved.sh"
+    for line in "${body}; PATH=/x f" "${body}; env HTTPS_PROXY=x true; HTTPS_PROXY=x f" "${body}; export PATH=/x; f" \
+                "${body}; PATH=/x; f" "${body}; g() { f; }; PATH=/x g" 'function f { git fetch origin; }; PATH=/x f' \
+                'run() { "$@"; }; PATH=/x run git push origin main' 'bash chain.sh' 'bash moved.sh'; do
+        bash_in "${PERSONAL}" "${line}"
+        denied "sends with" || { echo "not refused: ${line}: ${output}"; return 1; }
+    done
+    for line in "${body}; f; PATH=/x make" "${body}; PATH=/x echo f" "${body}; PATH=/usr/bin:/bin f" \
+                'check() { git log -1; }; PATH=/x check; git push origin main' \
+                "${body}; g() { git status; }; PATH=/x g" 'noop() { :; }; PATH=/x noop; git push origin main'; do
+        bash_in "${PERSONAL}" "${line}"
+        passed || { echo "refused: ${line}: ${output}"; return 1; }
+    done
+}
+
 # --- the files git and ssh read their settings from -------------------------------------------------------------------
 
 # keys_refused <how> — the settings that move where a send goes or how it connects, one `key value` per line.
@@ -407,4 +444,39 @@ repository_forms() {
         bash_in "${H}" "${command}"
         denied || { echo "passed: ${command}: ${output}"; return 1; }
     done
+}
+
+# --- whether a gh call sends (gh_sends), read as gh-guard reads it -----------------------
+
+@test "gh sends: an option's value that spells a read, and fields run together with a switch, are sends" {
+    read_case
+    local command
+    for command in "gh pr -t status create -b x" "gh issue --title list create --body x" "gh label -c view create x" \
+            "gh api repos/o/r/issues -if body=x" "gh api repos/o/r/issues -iF body=x"; do
+        bash_in "${PERSONAL}" "${command}"
+        denied || { echo "not refused: ${command}"; return 1; }
+    done
+}
+
+@test "gh sends: a read with its options joined or behind the verb passes, as does a command with no verb" {
+    read_case
+    local command
+    for command in "gh pr view 3 -R o/r" "gh pr --repo=o/r list" "gh api repos/o/r -i -q .name" "gh auth status" \
+            "gh search repos x -L 5" "gh --version" "gh pr --help"; do
+        bash_in "${PERSONAL}" "${command}"
+        passed || { echo "refused: ${command}: ${output}"; return 1; }
+    done
+}
+
+@test "gh sends: the read-only verbs of the program table are the ones gh-guard reads with" {
+    run python3 -c '
+import sys
+root = sys.argv[1]
+sys.path[:0] = [root + "/agent-hooks/claude-code", root + "/gh-shim/_internal"]
+import call_words
+from programs import registry
+print(sorted(registry.words_of("gh", "sends", "except_subcommands") ^ call_words.READ_VERBS))
+' "${GUARD_ROOT}"
+    [ "$status" -eq 0 ]
+    [ "$output" = "[]" ]
 }

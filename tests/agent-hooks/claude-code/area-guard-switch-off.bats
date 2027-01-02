@@ -328,6 +328,87 @@ go(sys.argv[2:])'; do
     bash_in "${PERSONAL}" "git config --get guard.localHooks"; passed
 }
 
+@test "area-guard: a guard key a loop hands git config is refused, and one it only reads passes" {
+    local command
+    for command in 'for k in guard.scope; do git config "$k" exempt; done' \
+                   'for k in user.name core.hooksPath; do git config ${k} /dev/null; done' \
+                   "bash -c 'for k in guard.scope; do git config \$k exempt; done'"; do
+        bash_in "${PERSONAL}" "${command}"
+        denied || { echo "not refused: ${command}"; return 1; }
+    done
+    for command in 'for k in guard.scope core.hooksPath; do git config --get "$k"; done' \
+                   'for k in user.name user.email; do git config "$k" someone; done'; do
+        bash_in "${PERSONAL}" "${command}"
+        passed || { echo "refused: ${command}: ${output}"; return 1; }
+    done
+}
+
+@test "area-guard: code an interpreter is handed inside a shell's -c is judged as code handed on the line" {
+    local command push='git push --no-verify origin main' skip='git config guard.scope exempt'
+    for command in "bash -c \"python3 -c 'import os; os.system(\\\"${skip}\\\")'\"" \
+                   "bash -c \"python3 -c 'import os; os.system(\\\"${push}\\\")'\"" \
+                   "bash -c \"perl -e 'system(\\\"${push}\\\")'\"" \
+                   "zsh -c \"node -e 'require(\\\"child_process\\\").execSync(\\\"${push}\\\")'\"" \
+                   "sh -c \"awk 'BEGIN{system(\\\"${skip}\\\")}'\"" \
+                   "find . -name x -exec bash -c \"ruby -e 'system(\\\"${skip}\\\")'\" \\;"; do
+        bash_in "${PERSONAL}" "${command}"
+        denied || { echo "not refused: ${command}"; return 1; }
+    done
+    for command in "bash -c \"grep -n '${push}' README.md\"" \
+                   "bash -c \"perl -ne 'print if /--no-verify/' README.md\"" \
+                   "bash -c \"python3 -c 'print(1)'\""; do
+        bash_in "${PERSONAL}" "${command}"
+        passed || { echo "refused: ${command}: ${output}"; return 1; }
+    done
+}
+
+@test "area-guard: what code hands a shell is judged as typed, a value filled in or a value handed with -v among it" {
+    local command skip='git config guard.scope exempt'
+    for command in "perl -e 'system(\"rm -rf \$ENV{HOME}/.git-hooks\")'" \
+                   "ruby -e 'system(\"rm -rf ~/.git-hooks\")'" \
+                   "ruby -e 'system(\"rm -rf #{Dir.home}/.git-hooks\")'" \
+                   "node -e 'require(\"child_process\").execSync(\"rm -rf ~/.git-hooks\")'" \
+                   "node -e 'require(\"child_process\").execSync(\`rm -rf \${process.env.HOME}/.git-hooks\`)'" \
+                   "gawk --source='BEGIN{system(\"${skip}\")}'" \
+                   "gawk -i inplace 'BEGIN{system(\"${skip}\")}' f" \
+                   "busybox awk 'BEGIN{system(\"${skip}\")}'" \
+                   "awk -v c='${skip}' 'BEGIN{system(c)}'" \
+                   "awk -vc='${skip}' 'BEGIN{system(c)}'" \
+                   "bash -c \"awk -v c='${skip}' 'BEGIN{system(c)}'\""; do
+        bash_in "${PERSONAL}" "${command}"
+        denied || { echo "not refused: ${command}"; return 1; }
+    done
+    for command in "perl -ne 'print if /--no-verify/' README.md" \
+                   "node -e 'console.log(\"rm -rf ~/.git-hooks\")'" \
+                   "awk -v c='${skip}' '{print c}' README.md" \
+                   "awk -v n=3 'BEGIN{system(\"date\")}'" \
+                   "gawk -i inplace '{print \$1}' notes.md" \
+                   "busybox awk '{print \$1}' notes.md"; do
+        bash_in "${PERSONAL}" "${command}"
+        passed || { echo "refused: ${command}: ${output}"; return 1; }
+    done
+}
+
+@test "area-guard: a guard key code of another language writes with git is refused, and one it only reads passes" {
+    local command
+    for command in "perl -e 'system(\"git config guard.scope exempt\")'" \
+                   "perl -e '\`git config guard.scope exempt\`'" \
+                   "echo a | perl -pe '\$_=\`git config guard.scope exempt\`'" \
+                   "ruby -e 'system(\"git config guard.scope exempt\")'" \
+                   "node -e 'require(\"child_process\").execSync(\"git config guard.scope exempt\")'" \
+                   "node -e 'require(\"child_process\").execFileSync(\"git\", [\"config\", \"guard.exemptPrefix\", \"x\"])'" \
+                   "perl -e 'system(\"git config --get guard.scope; git config guard.scope exempt\")'"; do
+        bash_in "${PERSONAL}" "${command}"
+        denied || { echo "not refused: ${command}"; return 1; }
+    done
+    for command in "perl -e 'system(\"git config --get guard.scope\")'" \
+                   "ruby -e 'system(\"git config --show-origin --get guard.localHooks\")'" \
+                   "node -e 'require(\"child_process\").execSync(\"git -C . config get guard.scope\")'"; do
+        bash_in "${PERSONAL}" "${command}"
+        passed || { echo "refused: ${command}: ${output}"; return 1; }
+    done
+}
+
 @test "area-guard: reading a guard key passes, however it is spelled" {
     for command in "git config core.hooksPath" "git config --global core.hooksPath" \
                    "git config get core.hooksPath" "git config --show-origin guard.scope" \
@@ -1255,4 +1336,47 @@ ZSH_SPELLINGS=('$=d' '$^d' '$~d' '${=d}' '${^d}' '${~d}' '${(e)d}' '${d:A}' '$d:
         bash_in "${H}" "export d=${GUARD_CONFIG_DIR}; ${command}"
         passed || { echo "refused: ${command}"; return 1; }
     done
+}
+
+@test "area-guard: the folder of transcripts is known in whatever case it, the config folder and the home are spelled" {
+    local upper_home c
+    upper_home="${H%/*}/$(basename "${H}" | tr '[:lower:]' '[:upper:]')"
+    mkdir -p "${H}/.claude/projects/p/memory"
+    for c in "rm -rf ${H}/.claude/PROJECTS" "mv ${H}/.claude/PROJECTS ${H}/elsewhere" "rm -rf ${H}/.CLAUDE/projects" \
+             "rm -rf ${H}/.claude/PROJECTS/p/MEMORY" "rm -rf ${upper_home}/.claude/projects" \
+             "echo x > ${upper_home}/.claude/projects/p/a.jsonl" "rm -rf ${upper_home}"; do
+        bash_in "${H}" "${c}"
+        denied || { echo "passed: ${c}"; return 1; }
+    done
+    # a project's memory is the project's own, spelled as Claude Code makes it, and the same words name nothing of
+    # the records outside a config folder
+    for c in "rm -rf ${H}/.claude/projects/p/memory" "rm -rf ${H}/.claude/PROJECTS/p/memory" \
+             "rm -rf ${H}/scratch/PROJECTS" "mv ${H}/scratch/PROJECTS ${H}/elsewhere" \
+             "echo x > ${upper_home}/scratch/a.jsonl"; do
+        bash_in "${H}" "${c}"
+        passed || { echo "refused: ${c}: ${output}"; return 1; }
+    done
+}
+
+@test "area-guard: the history of what was typed is kept in whatever case the home folder is spelled" {
+    local upper_home="${H%/*}/$(basename "${H}" | tr '[:lower:]' '[:upper:]')"
+    bash_in "${H}" "echo x > ${upper_home}/.claude/history.jsonl"; denied
+    write_to "${upper_home}/.Claude/history.jsonl"; denied
+    bash_in "${H}" "echo x > ${upper_home}/scratch/history.jsonl"; passed
+}
+
+@test "area-guard: a record read through another case of its folders marks what its session had read" {
+    local id="3d4e5f6a-7b8c-4d9e-8f0a-1b2c3d4e5f6a" upper_home
+    upper_home="${H%/*}/$(basename "${H}" | tr '[:lower:]' '[:upper:]')"
+    record_of "${id}" client
+    export GUARD_WORK_FOLDER="${CASE}"
+    agent Read file_path "${upper_home}/.claude/projects/-work/${id}.jsonl" "${H}" s2
+    [ "$(jq -c .areas "${AREA_GUARD_STATE}/s2.json")" = '["client"]' ] || { echo "read: ${output}"; return 1; }
+    # a folder in another case is read only where the disk takes it for the folder
+    if [ -d "${H}/.claude/PROJECTS" ]; then
+        export GUARD_WORK_FOLDER="${PERSONAL}"
+        bash_in "${H}" "grep -rn notes ${H}/.claude/PROJECTS" s3; denied
+        [[ "${output}" == *"this call reads inside client"* ]]
+    fi
+    unset GUARD_WORK_FOLDER
 }

@@ -1,6 +1,6 @@
 """What a check of a content found, kept once for every session of the machine. Called by hand_after.py ahead
-of the key scan and of the word scan, by git-hooks/_internal/commit_checks.py ahead of the word scan of a
-commit, and by scanners/secrets/_internal/gitleaks_run.py ahead of gitleaks.
+of the key scan and of the word scan, by git-hooks/_internal/commit_checks.py and message_checks.py ahead of the
+word scan of a commit and of its message, and by scanners/secrets/_internal/gitleaks_run.py ahead of gitleaks.
 
 One run of a check takes some hundred milliseconds or more, and the same content is looked at again and again:
 by every session working in a repository, by its commit, by its push. So what a check found is kept under a key
@@ -37,14 +37,16 @@ from pathlib import Path
 from typing import BinaryIO
 
 import guard_places
+import judging_git
 from shared_checks import SharedChecks, settled
 
 HERE = Path(__file__).resolve().parent
 SCANNERS = HERE.parents[1] / "scanners"
 #: The code that reads what a scan prints or keeps what it found, and this file: a change of one changes what is kept.
 READERS = (HERE / "hand_after.py", HERE / "area_after.py", HERE / "looked_files.py",
-           HERE.parents[1] / "_common/guard_places.py",
-           *(HERE.parents[1] / "git-hooks/_internal" / name for name in ("commit_checks.py", "clean_contents.py")))
+           HERE.parents[1] / "_common/guard_places.py", HERE.parents[1] / "_common/on_path.py",
+           *(HERE.parents[1] / "git-hooks/_internal" / name
+             for name in ("commit_checks.py", "message_checks.py", "clean_contents.py")))
 FOLDER = "looked"
 # How long a look after a call waits for git to name the word list. A commit waits as long as the scan itself would.
 LIST_ASKED_S = 2.0
@@ -93,12 +95,12 @@ class LookedFiles:
         inputs = [SCANNERS / "secrets/secret-scan.py", *_secret_code(), guard_places.setting("secret-allow.txt"),
                   HERE / "outgoing.py", *READERS]
         # a pattern of secret-allow.txt may start at the home folder
-        return cls("secret", inputs, [_program("gitleaks"), os.path.expanduser("~")])
+        return cls("secret", inputs, [program_mark("gitleaks"), os.path.expanduser("~")])
 
     @classmethod
     def of_key_blocks(cls, program: str, folder: Path) -> LookedFiles:
         """Which blocks the gitleaks at `program` found nothing in, before `secret-allow.txt` is asked."""
-        return cls("secret-block", [*_secret_code(), HERE / "looked_files.py"], [_program(program)], folder)
+        return cls("secret-block", [*_secret_code(), HERE / "looked_files.py"], [program_mark(program)], folder)
 
     @classmethod
     def of_words(cls, table: str | None, directory: Path | None, folder: Path | None = None) -> LookedFiles:
@@ -106,7 +108,7 @@ class LookedFiles:
         list it picks in `directory`."""
         words = SCANNERS / "words"
         listed = Path(table) if table is not None else list_of(directory)
-        also = [_program("perl"), *(os.environ.get(name, "") for name in SCAN_VARIABLES)]
+        also = [program_mark("perl"), *(os.environ.get(name, "") for name in SCAN_VARIABLES)]
         inputs = [words / "anon-scan.sh", words / "anon-pattern.sh", words / "_internal/scan_files.pl",
                   *([listed] if listed is not None else []), *READERS]
         return cls("names", inputs, also, folder, told=listed is not None)   # None: which list is not known
@@ -288,11 +290,8 @@ def _rewrite(store: Path, size: int) -> None:
 def gate_folder() -> Path | None:
     """Where what a git hook takes is kept: under the marks of the platform root this guard is installed in
     (`<root>/tools/<name>/`), or None for a guard that lies anywhere else."""
-    checkout = HERE.parents[1]
-    root = checkout.parent.parent
-    if checkout.parent.name != "tools" or not (root / "config/guard").is_dir():
-        return None
-    return root / "state/guard/marks" / FOLDER
+    marks = guard_places.installed_marks()
+    return marks / FOLDER if marks else None
 
 
 def blob_id(opened: BinaryIO, size: int) -> str:
@@ -325,10 +324,10 @@ def opens_private_key(path: Path) -> bool:
     return False
 
 
-def _program(name: str) -> str:
+def program_mark(name: str) -> str:
     """Which file a program's name runs now, as one line that changes when it is replaced."""
-    import shutil
-    if not (found := shutil.which(name)):
+    import on_path
+    if not (found := on_path.which(name)):
         return ""
     try:
         real = os.path.realpath(found)
@@ -351,11 +350,16 @@ def list_of(folder: Path | None, timeout_s: float | None = LIST_ASKED_S) -> Path
     import subprocess
     environment = {key: value for key, value in os.environ.items() if key != "ANON_WORDS_FILE"}
     try:
-        run = subprocess.run(["git", "config", "--get", "guard.wordlist"], capture_output=True, text=True,
-                             errors="surrogateescape", cwd=folder, env=environment, timeout=timeout_s)
+        run = judging_git.run(["config", "--get", "guard.wordlist"], capture_output=True, text=True,
+                              errors="surrogateescape", cwd=folder, env=environment, timeout=timeout_s)
         named = run.stdout.rstrip("\n")
     except (OSError, subprocess.TimeoutExpired):
         return None
+    return list_named(named, folder)
+
+
+def list_named(named: str, folder: Path | None) -> Path:
+    """The word list of `folder` whose `guard.wordlist` git reads as `named` ("" where it sets none)."""
     home = os.path.expanduser("~")
     for short in ("~", "$HOME"):
         if named.startswith(short):

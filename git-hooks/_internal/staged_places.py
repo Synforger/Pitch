@@ -33,7 +33,7 @@ import fnmatch
 import os
 import sys
 from pathlib import Path
-from typing import Callable
+from typing import TYPE_CHECKING, Callable
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "agent-hooks" / "claude-code"))
@@ -41,8 +41,10 @@ import guard_places  # noqa: E402
 from commit_scope import commit_scope  # noqa: E402
 from path_forms import composed, resolved  # noqa: E402
 
-from commit_command import CommitCommand, running_commit  # noqa: E402
 from worktree_places import checkout_of, worktree_tops  # noqa: E402
+
+if TYPE_CHECKING:
+    from commit_command import CommitCommand
 
 #: The environment variable that names the folder the session works in (set by the agent's launcher).
 WORK_FOLDER = "GUARD_WORK_FOLDER"
@@ -128,7 +130,14 @@ def main(argv: list[str]) -> int:
     if home != top and top not in home.parents:
         checkout = checkout_of(home, worktree_tops(top)) or top
     staged = [composed(checkout / name) for name in sys.stdin.read().split("\0") if name]
-    found = foreign(staged, home, patterns, lambda: named_paths(running_commit(), top, checkout))
+
+    def named() -> set[Path]:
+        # loaded here, where a staged path is looked up in the command: it loads ctypes, which most commits would wait for
+        from commit_command import running_commit
+
+        return named_paths(running_commit(), top, checkout)
+
+    found = foreign(staged, home, patterns, named)
     for path, folder, related in found:
         name = path.relative_to(checkout)
         if related:

@@ -18,12 +18,20 @@
 # =============================================================================
 set -eu
 
+# the folder of this hook, cut from its path: a program asked for it would cost every commit a start
+here="${0%/*}"
+[ "${here}" != "$0" ] || here=.
 # shellcheck source=_internal/dispatcher-common.sh
-. "$(dirname "$0")/_internal/dispatcher-common.sh"
+. "${here}/_internal/dispatcher-common.sh"
 
 local_status=0
 dispatcher::run_local_hook "pre-commit" "$@" || local_status=$?
 
-kind="$(dispatcher::detect_repo_kind)"
-allowed="$(dispatcher::allowed_emails)"
-exec python3 "$(dispatcher::guard_root)/git-hooks/_internal/commit_checks.py" "${kind}" "${local_status}" "${allowed}"
+# A commit holds the objects as they are, so the checks read them as they are, as pre-push does: `git replace` only
+# changes what git shows.
+export GIT_NO_REPLACE_OBJECTS=1
+
+# -S: the checks take nothing but Python's own library and the guard's files, and every save waits for the start.
+# The kind and the allowed addresses come through pipes: Python starts while git is asked for them.
+exec python3 -S "$(dispatcher::guard_root)/git-hooks/_internal/commit_checks.py" \
+    <(dispatcher::detect_repo_kind) "${local_status}" <(dispatcher::allowed_emails) "${dispatcher_top}"

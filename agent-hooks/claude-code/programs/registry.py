@@ -221,6 +221,8 @@ def runner_words_before(name: str, /) -> int:
 def chdir_options(name: str, /) -> frozenset[str]:
     """The options that run a program, or what it runs, in another folder (`env -C`, `git -C`, `make -C`):
     those a row of any kind lists under `chdir_options`."""
+    if row(name) is None:      # most words asked of a line name no program: told once, not once a kind
+        return frozenset()
     return frozenset().union(*(words_of(name, kind, "chdir_options") for kind in KINDS))
 
 

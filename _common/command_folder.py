@@ -43,13 +43,14 @@ one, it moves the folder as a `cd` written plain does.
 
 from __future__ import annotations
 
+import functools
 import os
 import re
 from pathlib import Path
 from typing import NamedTuple
 
 import cdpath
-from path_forms import resolved
+from path_forms import base_name, resolved
 from shell_commands import Command, expands, globs
 
 # The commands that move the folder, and the options that only say how: `cd -P -- sub`.
@@ -72,9 +73,11 @@ LEFT_KEPT = re.compile(r"\\*\$(?:\{OLDPWD\}|OLDPWD\b)")
 OWN_PWD = re.compile(r"\bpwd\s*\(\s*\)|\b(?:function\s+|alias\s[^;&|\n]*)pwd\b")
 
 
+@functools.lru_cache(maxsize=None)
 def sets_own(name: str, line: str) -> bool:
     """Whether the line may give `name` (`PWD`, `OLDPWD`) a value itself, which then is not the shell's: the name
-    stands in it bare (`PWD=`, `PWD+=`, `read PWD`, `printf -v PWD`), or it makes a `pwd` of its own."""
+    stands in it bare (`PWD=`, `PWD+=`, `read PWD`, `printf -v PWD`), or it makes a `pwd` of its own. Every `cd`
+    and every folder a script spells asks it of the whole line, which is all it reads."""
     return bool(re.search(rf"(?<![\w${{]){name}\b", line) or (name == "PWD" and OWN_PWD.search(line)))
 
 
@@ -141,7 +144,7 @@ class CommandFolder(NamedTuple):
 
     def _after(self, words: list[str], line: str = "") -> CommandFolder:
         """The folders after a command that may have moved them: these, and where it may have moved to."""
-        program = os.path.basename(words[0])
+        program = base_name(words[0])
         if program == "popd":
             return self._with_unknown()
         if program not in MOVERS:

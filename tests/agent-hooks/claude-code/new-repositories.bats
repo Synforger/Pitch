@@ -378,6 +378,21 @@ every_form() {
         "${MADE}"'; git -C "$T/r" commit --no-verify -m x'
 }
 
+@test "new repositories: a config of the command's own is known in whatever case a command spells it" {
+    printf '[url "git@github.com:o/"]\n\tinsteadOf = /\n' > "${H}/moved.cfg"
+    printf '[user]\n\tname = t\n' > "${H}/plain.cfg"
+    local send='git -C "$T/r" push "$T/o.git" HEAD'
+    every_one denied \
+        "${MADE}"'; cp ~/moved.cfg "$T/GITCONFIG"; '"${send}" \
+        "${MADE}"'; cat ~/moved.cfg > "$T/r/.GIT/config"; '"${send}" \
+        "${MADE}"'; cp ~/moved.cfg "$T/R/.git/config"; '"${send}" \
+        "${MADE}"'; cd "$NOPE"; cat ~/moved.cfg > GITCONFIG; '"${send}" \
+        "${MADE}"'; (cd "$NOPE" && cat ~/moved.cfg > GITCONFIG); '"${send}"
+    every_one passed \
+        "${MADE}"'; cp ~/plain.cfg "$T/GITCONFIG"; '"${send}" \
+        "${MADE}"'; cp ~/moved.cfg "$T/r/NOTES.cfg"; '"${send}"
+}
+
 @test "new repositories: a config brought in from a file is read before a push: one that moves the send is refused" {
     printf '[url "git@github.com:o/"]\n\tinsteadOf = /\n' > "${H}/moved.cfg"
     printf '[user]\n\tname = t\n\temail = t@example.invalid\n' > "${H}/plain.cfg"
@@ -433,4 +448,52 @@ SH
     bash_in "${TOOL}" "${MADE}"'; cp ~/moved.cfg "$T/gitconfig"; '"${send}"
     denied && [[ "${output}" == *"pushes under a git config of its own"* && "${output}" == *"moved.cfg"* ]] \
         || { echo "${output}"; return 1; }
+}
+
+@test "new repositories: twice the code and the names takes about twice as long to say which are set again" {
+    cat > "${BATS_TEST_TMPDIR}/grown.py" <<'PY'
+import os, sys, time
+from pathlib import Path
+
+root = sys.argv[1]
+sys.path[:0] = [root + "/agent-hooks/claude-code", root + "/_common"]
+from new_repositories import NewRepositories
+
+AGAIN = "is also set by a loop or a builtin"
+
+
+def set_again(named, shell_code, taken_in=""):
+    new = NewRepositories(set(), lambda path, base=None: Path(path))
+    new._named |= set(named)
+    new.check_code("", shell_code, taken_in)
+    return [reason.split()[0] for reason in new.outside if reason.endswith(AGAIN)]
+
+
+# each way of setting a name again, and what only reads one
+for code, said in (("for T in a; do :; done", ["T"]), ("read -r T", ["T"]), ("printf -v T x", ["T"]),
+                   ("T+=x", ["T"]), ("T[1]=x", ["T"]), ("(( n = 1, T = 2 ))", ["T"]), ("let n=1 T=2", ["T"]),
+                   ("unset T", ["T"]), ("unset GIT_DIR", []), ("(( 1 )); T=2", []), ("echo T; cat a/T", []),
+                   ("T=1; read < T", [])):
+    assert set_again({"T"}, code) == said, code
+assert set_again({"T"}, "true", "T=1") == ["T"]
+assert set_again({"T[0]"}, "read -r 'T[0]'") == ["T[0]"]
+
+
+def seconds(count):
+    named = [f"V{n}" for n in range(count)]
+    code = "".join(f"echo V{n} of the work; (( n++ ))\n" for n in range(count))
+    took = []
+    for _ in range(3):
+        began = time.process_time()
+        assert set_again(named, code) == []
+        took.append(time.process_time() - began)
+    return min(took)
+
+
+once, twice = seconds(250), seconds(500)
+print(once, twice)
+assert twice < 3 * once
+PY
+    run python3 -B "${BATS_TEST_TMPDIR}/grown.py" "${GUARD_ROOT}"
+    [ "${status}" -eq 0 ] || { echo "${output}"; return 1; }
 }

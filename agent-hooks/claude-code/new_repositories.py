@@ -10,6 +10,8 @@ word after it, a config key) counts as reaching outside.
 """
 from __future__ import annotations
 
+import bisect
+import functools
 import os
 import re
 import sys
@@ -56,6 +58,25 @@ WORKTREE_VALUED = frozenset({"-b", "-B"})
 WORKTREE_VERBS = frozenset({"list", "lock", "prune", "remove", "unlock"})
 REMOTE_OPTIONS = frozenset({"-v", "--verbose", "-f", "--tags", "--no-tags", "--push", "--add", "--delete"})
 REMOTE_VERBS = frozenset({"get-url", "prune", "remove", "rename", "rm", "set-head", "show", "update"})
+#: Subcommands that leave nothing in history and send nothing, whatever words follow.
+NOTHING_LASTS = frozenset({
+    "add", "blame", "cat-file", "check-attr", "check-ignore", "check-ref-format", "count-objects", "describe", "diff",
+    "diff-files", "diff-index", "diff-tree", "for-each-ref", "grep", "log", "ls-files", "ls-remote", "ls-tree",
+    "merge-base", "name-rev", "rev-list", "rev-parse", "shortlog", "show", "show-ref", "stash", "status", "var",
+    "version", "worktree"})
+#: Subcommands that make a commit or send, `commit` and `push` aside (send_places counts those as sends).
+MAKES_COMMITS = frozenset({"am", "cherry-pick", "commit-tree", "filter-branch", "merge", "notes", "pull", "rebase",
+                           "revert", "send-pack", "subtree"})
+#: The words that give up a `merge`, a `rebase` and the like, and make no commit.
+GIVES_UP = (["--abort"], ["--quit"])
+#: Subcommands that put what they make into the repository of the folder they run in, and send nothing.
+KEPT_IN_FOLDER = (LOCAL - {"worktree"}) | {"am", "cherry-pick", "config", "rebase", "revert"}
+#: The options of `git config` that write a file other than the repository's own.
+CONFIG_ELSEWHERE = frozenset({"--global", "--system", "--file", "-f"})
+#: Programs that may bring a repository that was there, or a way to one, into a folder; `cp` only where it copies
+#: folders (COPIES_FOLDERS).
+BRINGS_IN = frozenset({"cp", "ditto", "mv", "rsync"})
+COPIES_FOLDERS = re.compile(r"-[A-Za-z]*[aRr][A-Za-z]*|--recursive|--archive")
 #: A name that an expansion spells: no text of the line says which it is.
 UNKNOWN_NAME = re.compile(r"[$`]")
 #: A remote's name, as against a path or a URL.
@@ -63,6 +84,67 @@ REMOTE_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]*")
 #: An address git reads as no path of this machine: one with a `:` before its first `/` (`host:path`,
 #: `user@host:path`, a URL with its scheme, `ext::…`).
 ELSEWHERE = re.compile(r"[^/]*:")
+# What may set a name again in shell code (check_code): a command that takes names, `unset`, which takes one away, where
+# their command ends, a name that stands alone, a name written with `+=` or an index, a name assigned, and where an
+# arithmetic opens and ends. A name that is no plain word (`a[0]`) is searched for by itself (_searched_set_again).
+TAKES_NAMES = re.compile(r"\b(?:for|select|read|mapfile|readarray|getopts|printf[ \t]+-v)\b")
+UNSETS = re.compile(r"\bunset\b")
+COMMAND_END = re.compile(r"[;&|\n<>]")
+PLAIN_NAME = re.compile(r"\w+")
+NAME_ALONE = re.compile(r"(?<![$\w{/.-])(\w+)(?![\w/.-])")
+ADDED_TO = re.compile(r"(?<![\w$])(\w+)(?=\+=|\[[^\]\n]*\]=)")
+ASSIGNED = re.compile(r"(?<![\w$])(\w+)(?=[ \t]*(?:[-+*/%&^|]|<<|>>)?=(?!=))")
+ARITHMETIC_OPENS = re.compile(r"\(\(|\blet\b")
+ARITHMETIC_ENDS = re.compile(r"[\n;]|\)(?=\))")
+
+
+class _Reach(str):
+    """A reason of `outside` that says what kind of git call it is about."""
+
+    def __repr__(self) -> str:
+        """Told apart from the same words of another kind, where each reason is kept once."""
+        return f"{type(self).__name__}({str.__repr__(self)})"
+
+
+class PlacePasses(_Reach):
+    """A reason that another place for the guards' settings (skip_variables.PLACES) is not held for: what it is about
+    leaves nothing in history that was there and sends nothing."""
+
+
+class LinksOut(PlacePasses):
+    """A reason from a `git worktree add` of a repository that was there: its work tree takes commits into it."""
+
+
+class CommitReach(_Reach):
+    """A reason from a git call that makes a commit or sends and is no `commit` or `push` (MAKES_COMMITS)."""
+
+
+def with_kind(reason: str, sub: str, words: Sequence[str]) -> str:
+    """`reason`, marked with what the git call `sub words` leaves behind it."""
+    # `init` makes a repository and no commit; with a git dir of its own it may point a folder at one that was there
+    if sub in NOTHING_LASTS or _only_reads(sub, words) or sub in MAKES_COMMITS and list(words) in GIVES_UP \
+            or sub == "init" and not any(word.startswith("--separate") for word in words):
+        return PlacePasses(reason)
+    return CommitReach(reason) if sub in MAKES_COMMITS else reason
+
+
+def _only_reads(sub: str, words: Sequence[str]) -> bool:
+    """Whether a call of a subcommand that can write is one of its forms that only read."""
+    operands = [word for word in words if not word.startswith("-")]
+    if sub == "hash-object":
+        return "-w" not in words
+    if sub == "config":
+        if set(words) & CONFIG_READS or list(words[:1]) in (["get"], ["list"]):
+            return True
+        options = set(words) - set(operands)
+        return len(operands) == 1 and options <= CONFIG_OPTIONS - {"--add", "--replace-all"}
+    if sub == "remote":
+        return not operands or operands[0] in ("get-url", "show")
+    if sub == "branch":
+        return not operands and set(words) <= {"-a", "-r", "-v", "-vv", "--all", "--list", "--show-current"}
+    if sub == "symbolic-ref":
+        return len(operands) == 1 and set(words) - set(operands) <= {"-q", "--quiet", "--short"}
+    return sub == "tag" and (not words or words[0] in ("-l", "--list"))
 
 
 class Handed(NamedTuple):
@@ -99,6 +181,8 @@ class NewRepositories:
         self._configs = {Path(file) for _, file in before.configs}
         self._commands: list[tuple[str, tuple[str, ...], str]] = []     # (program, its words, its folder)
         self._pushes = False
+        self._links = False         # a link, or a work tree of a repository that was there, may lie in a new folder
+        self._stayed = False        # a call passed for standing in a new folder alone (_stays_in_new_folders)
 
     @property
     def has_own_config(self) -> bool:
@@ -126,6 +210,7 @@ class NewRepositories:
         return tuple(self._outside)
 
     def add_outside(self, reason: str) -> None:
+        self._links = self._links or isinstance(reason, LinksOut)
         self._outside.append(reason)
 
     def add_variable(self, name: str, value: str, folder: str) -> None:
@@ -146,6 +231,7 @@ class NewRepositories:
 
     def add_command(self, program: str, words: Sequence[str], folder: str) -> None:
         """A command that is no git call, its words written out as far as they can be, run in `folder`."""
+        self._links = self._links or self._may_lead_out(program, words, folder)
         self._commands.append((program, tuple(words), folder))
 
     def check_brought(self, redirected: Sequence[Redirected]) -> list[str]:
@@ -158,7 +244,9 @@ class NewRepositories:
         # which of the caller's are bare is not handed on: both places are looked at
         local |= {made / name for made in self._made_before for name in ("config", ".git/config")}
         configs = Configs(self._configs | local, self._resolve, REWRITES)
-        found = [configs.brought_by_command(program, words, stood) for program, words, stood in self._commands]
+        # a script run again holds its commands again, and one gives one answer here: each is asked once
+        found = [configs.brought_by_command(program, words, stood)
+                 for program, words, stood in dict.fromkeys(self._commands)]
         found += [configs.brought_by_redirect(output) for output in redirected]
         reasons = list(dict.fromkeys(reason for reason in found if reason))
         self._outside.extend(reasons)
@@ -166,7 +254,13 @@ class NewRepositories:
 
     def add_call(self, places: Sequence[Path], settings: Sequence[str], sub: str, words: Sequence[str]) -> None:
         """One git call: the folders it works in (where it runs first), the values of its `-c`, its
-        subcommand and the words after it."""
+        subcommand and the words after it. What it reaches is marked with what the call leaves behind (with_kind)."""
+        start = len(self._outside)
+        self._judge_call(places, settings, sub, words)
+        self._outside[start:] = [with_kind(reason, sub, words) if type(reason) is str else reason
+                                 for reason in self._outside[start:]]
+
+    def _judge_call(self, places: Sequence[Path], settings: Sequence[str], sub: str, words: Sequence[str]) -> None:
         here = str(places[0])
         self._pushes = self._pushes or sub == "push"
         for setting in settings:
@@ -177,7 +271,13 @@ class NewRepositories:
             return
         for place in places:
             if not (self._is_made(place) or sub in LOCAL and self._was_made_before(place)):
-                self._outside.append(f"git {sub} in {place}, no repository the command makes")
+                reason = f"git {sub} in {place}, no repository the command makes"
+                if sub == "worktree" and "add" in words and not all(self._is_new(str(at), str(at)) for at in places):
+                    self.add_outside(LinksOut(reason))
+                else:
+                    stays = self._stays_in_new_folders(places, sub, words)
+                    self._stayed = self._stayed or stays
+                    self._outside.append(PlacePasses(reason) if stays else reason)
                 return
         if sub in LOCAL:
             return
@@ -190,6 +290,24 @@ class NewRepositories:
         elif sub != "config" or not self._only_harmless_config(words):
             self._outside.append(f"git {sub} {' '.join(words)}".rstrip())
 
+    def _may_lead_out(self, program: str, words: Sequence[str], folder: str) -> bool:
+        """Whether a command may lead a new folder to a repository that was there: `ln`, or a copy or a move of a
+        folder from outside the new folders."""
+        if program == "ln":
+            return True
+        if program not in BRINGS_IN or program == "cp" and not any(map(COPIES_FOLDERS.fullmatch, words)):
+            return False
+        sources = [word for word in words if not word.startswith("-")][:-1]
+        return not all(self._is_new(source, folder) for source in sources)
+
+    def _stays_in_new_folders(self, places: Sequence[Path], sub: str, words: Sequence[str]) -> bool:
+        """Whether a call in a repository the line is not seen to make (one a loop runs `git init` in) keeps what it
+        makes in the new folders all the same: every folder it works in lies in one, and nothing of the line may have
+        led such a folder to a repository that was there."""
+        if sub not in KEPT_IN_FOLDER or self._links or sub == "config" and CONFIG_ELSEWHERE & set(words):
+            return False
+        return all(self._is_new(str(place), str(place)) for place in places)
+
     def check_code(self, code: str, shell_code: str, text_taken_in: str = "") -> None:
         """What the text of the line, its comments left out, says past its calls. `shell_code` is the part
         of `code` a shell may run: the body of a heredoc fed to python or another language says of
@@ -200,20 +318,23 @@ class NewRepositories:
         (`for T in …`, `read T`, `T+=…`, `(( T = … ))`, `let T=…`), or that `text_taken_in` assigns, may stand
         elsewhere when git runs; `unset` takes a variable of git's away, which leads nowhere. And a config the
         line writes itself, in any heredoc, may move where git sends (REWRITES)."""
+        set_again, unset = _names_set_again(shell_code, text_taken_in)
         for name in sorted(self._named | PLACE_VARIABLES):
-            setters = "for|select|read|mapfile|readarray|getopts|printf[ \t]+-v"
-            if name not in PLACE_VARIABLES:
-                setters += "|unset"
-            word = re.escape(name)
-            assigned = rf"(?<![\w$]){word}[ \t]*(?:[-+*/%&^|]|<<|>>)?=(?!=)"
-            if re.search(rf"\b(?:{setters})\b[^;&|\n<>]*?(?<![$\w{{/.-]){word}(?![\w/.-])"
-                         rf"|(?<![\w$]){word}(?:\+=|\[[^\]\n]*\]=)"
-                         rf"|(?:\(\(|\blet\b)(?:(?!\)\))[^\n;])*?{assigned}", shell_code) \
-                    or re.search(assigned, text_taken_in):
-                self._outside.append(f"{name} is also set by a loop or a builtin")
+            reason = f"{name} is also set by a loop or a builtin"
+            if not PLAIN_NAME.fullmatch(name):
+                if _searched_set_again(name, shell_code, text_taken_in):
+                    self._outside.append(reason)
+            elif name in set_again:
+                self._outside.append(reason)
+            elif name not in PLACE_VARIABLES and name in unset:
+                # a name taken away and not spelled again leads no git anywhere
+                self._outside.append(reason if _spelled_after_unset(name, shell_code) else PlacePasses(reason))
         for target in self._referred:
             if target in self._named | PLACE_VARIABLES or UNKNOWN_NAME.search(target):
                 self._outside.append(f"{target} is reached by a reference (`declare -n`), which sets it by another name")
+        if self._stayed and "gitdir:" in code:
+            self._outside.append("the command writes `gitdir:`, which may lead a new folder to a repository "
+                                 "that was there")
         if found := REWRITES.search(code):
             self._outside.append(f"the command writes `{found.group(0)}`, which may move where git sends")
 
@@ -235,7 +356,7 @@ class NewRepositories:
         return self._resolve(str(place), str(place)) in self._made_before
 
     def _lies_in(self, path: Path, folders: set) -> bool:
-        return any(path == Path(folder) or Path(folder) in path.parents for folder in folders)
+        return not {path, *path.parents}.isdisjoint(map(Path, folders)) if folders else False
 
     def _make(self, target: str, base: str, call: str) -> None:
         if self._is_new(target, base):
@@ -334,3 +455,42 @@ class NewRepositories:
                 return None
             at += 1
         return operands
+
+
+def _spelled_after_unset(name: str, shell_code: str) -> bool:
+    """Whether `$name` stands anywhere behind the first `unset` of it."""
+    taken = re.search(rf"\bunset\b[^;&|\n<>]*?(?<![$\w]){name}(?!\w)", shell_code)
+    return taken is None or re.search(rf"\$\{{?{name}(?!\w)", shell_code[taken.end():]) is not None
+
+
+@functools.lru_cache(maxsize=256)
+def _names_set_again(shell_code: str, text_taken_in: str) -> tuple[frozenset[str], frozenset[str]]:
+    """The plain names `shell_code` or `text_taken_in` sets again, and those `shell_code` unsets. Each text is read in
+    one pass, however many names are asked about: a long line holds many of both."""
+    set_again = set(ADDED_TO.findall(shell_code)) | set(ASSIGNED.findall(text_taken_in))
+    unset: set[str] = set()
+    for part in COMMAND_END.split(shell_code):
+        for setter, names in ((TAKES_NAMES, set_again), (UNSETS, unset)):
+            if found := setter.search(part):
+                names.update(NAME_ALONE.findall(part, found.end()))
+    opened = [found.end() for found in ARITHMETIC_OPENS.finditer(shell_code)]
+    if opened:      # an assignment counts where an arithmetic opened before it and has not ended
+        closed = [found.start() for found in ARITHMETIC_ENDS.finditer(shell_code)]
+        for found in ASSIGNED.finditer(shell_code):
+            before = bisect.bisect_right(opened, found.start())
+            if before:
+                end = bisect.bisect_left(closed, opened[before - 1])
+                if end == len(closed) or closed[end] >= found.start():
+                    set_again.add(found[1])
+    return frozenset(set_again), frozenset(unset)
+
+
+def _searched_set_again(name: str, shell_code: str, text_taken_in: str) -> bool:
+    """_names_set_again for one name that is no plain word, searched for as it is spelled."""
+    setters = "for|select|read|mapfile|readarray|getopts|printf[ \t]+-v|unset"
+    word = re.escape(name)
+    assigned = rf"(?<![\w$]){word}[ \t]*(?:[-+*/%&^|]|<<|>>)?=(?!=)"
+    return bool(re.search(rf"\b(?:{setters})\b[^;&|\n<>]*?(?<![$\w{{/.-]){word}(?![\w/.-])"
+                          rf"|(?<![\w$]){word}(?:\+=|\[[^\]\n]*\]=)"
+                          rf"|(?:\(\(|\blet\b)(?:(?!\)\))[^\n;])*?{assigned}", shell_code)
+                or re.search(assigned, text_taken_in))

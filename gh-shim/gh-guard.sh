@@ -55,57 +55,37 @@ PY
 SCANNER="${GUARD_SCANNER_OVERRIDE:-${GUARD_ROOT}/scanners/words/anon-scan.sh}"
 
 # --- decide whether this invocation sends anything ---------------------------
-# The command is the first non-option argument, the verb the next one.
+# The words are read once, by gh's own option table (gh-shim/_internal/call_words.py): the command, whether
+# the call only reads, and what it sends beside its words.
 cmd=""
-verb=""
-for arg in "$@"; do
-    case "${arg}" in
-        -*) continue ;;
+reads=0
+stored=0
+wants_stdin=0
+piped=0
+files=()
+told=0
+while IFS= read -r -d '' key && IFS= read -r -d '' value; do
+    case "${key}" in
+        command) cmd="${value}" ;;
+        read)    reads=1 ;;
+        stored)  stored=1 ;;
+        stdin)   wants_stdin=1 ;;
+        piped)   piped=1 ;;
+        file)    files+=("${value}") ;;
+        end)     told=1 ;;
     esac
-    if [ -z "${cmd}" ]; then
-        cmd="${arg}"
-        continue
-    fi
-    verb="${arg}"
-    break
-done
+done < <(python3 "${GUARD_ROOT}/gh-shim/_internal/call_words.py" "$@" < /dev/null)
 
-needs_scan=1
-case "${cmd}" in
-    ""|search)
-        # Bare `gh` prints help; `gh search` only reads. Refusing a read makes
-        # the guard something to skip, and a skip habit is how sends get through.
-        needs_scan=0
-        ;;
-    api)
-        # GET by default. Only a payload or a mutating method sends content.
-        needs_scan=0
-        for arg in "$@"; do
-            case "${arg}" in
-                -X|--method|-f|--raw-field|-F|--field|--input)
-                    needs_scan=1
-                    break
-                    ;;
-                -X*|--method=*|-f=*|--raw-field=*|-F=*|--field=*|--input=*)
-                    needs_scan=1
-                    break
-                    ;;
-            esac
-        done
-        ;;
-    *)
-        # Read-only verbs send nothing; everything else — including verbs this
-        # script has never heard of — is scanned.
-        case "${verb}" in
-            view|list|status|checks|diff|download|clone|watch|token|show)
-                needs_scan=0
-                ;;
-        esac
-        ;;
-esac
-
-if [ "${needs_scan}" -eq 0 ]; then
+if [ "${told}" -ne 1 ]; then
+    printf '[gh-guard] could not read the words of this command — refusing to run it.\n' >&2
+    exit 1
+fi
+if [ "${reads}" -eq 1 ]; then
     exec "${REAL_GH}" "$@"
+fi
+# Asked here, where the standard input is the call's own and not the reader's.
+if [ "${piped}" -eq 1 ] && [ ! -t 0 ]; then
+    wants_stdin=1
 fi
 
 if [ ! -f "${SCANNER}" ]; then
@@ -117,7 +97,8 @@ fi
 # --- collect everything this call would transmit -----------------------------
 payload="$(mktemp)"
 stdin_file=""
-cleanup() { rm -f "${payload}" "${stdin_file}"; }
+argv_file=""
+cleanup() { rm -f "${payload}" "${stdin_file}" "${argv_file}"; }
 trap cleanup EXIT
 
 # The argument vector — minus the paths of files whose *contents* are the
@@ -132,8 +113,9 @@ for arg in "$@"; do
         --body-file|--notes-file|--template|--input)
             skip=1
             ;;
-        -F|--field|-f|--raw-field)
-            # `key=@path` sends the key and the file's contents, never the path.
+        -F|--field)
+            # `key=@path` of a typed field sends the key and the file's contents, never the path. A raw field
+            # (`-f`) sends those characters, so it stays.
             case "${arg}" in
                 *=@*)
                     printf '%s=\n' "${arg%%=@*}" >> "${payload}"
@@ -150,95 +132,25 @@ for arg in "$@"; do
     prev="${arg}"
 done
 
-# A file named by `-F` (a body, a release's notes) or `-T` (a template), however the option is written: joined to its
-# value (`-Fnotes.md`, `-F=notes.md`) or last behind other letters (`-dF notes.md`). For `api`, whose `-F` is a field,
-# nothing is read here.
-named=()
-named_stdin=0
-if [ "${cmd}" != "api" ]; then
-    prev=""
-    for arg in "$@"; do
-        value=""
-        if [[ "${prev}" =~ ^-[A-EG-SU-Za-z]*([FT])$ ]]; then
-            letter="${BASH_REMATCH[1]}"
-            value="${arg}"
-        elif [[ "${arg}" =~ ^-[A-EG-SU-Za-z]*([FT])=?(.+)$ ]]; then
-            letter="${BASH_REMATCH[1]}"
-            value="${BASH_REMATCH[2]}"
-        fi
-        if [ "${value}" = "-" ]; then
-            [ "${letter}" = "F" ] && named_stdin=1
-        elif [ -n "${value}" ] && [ "${prev}" != "-F" ]; then     # `-F <file>` is read with the long options below
-            named+=("${value}")
-        fi
-        prev="${arg}"
-    done
-fi
-
-# A payload read from stdin has to be captured to be scanned, then replayed to
-# the real CLI. Only drain stdin when an argument actually asks for it —
-# draining unconditionally would hang every ordinary call.
-wants_stdin="${named_stdin}"
-prev=""
-for arg in "$@"; do
-    case "${prev}" in
-        --body-file|--notes-file|--input)
-            [ "${arg}" = "-" ] && wants_stdin=1
-            ;;
-    esac
-    case "${arg}" in
-        --body-file=-|--notes-file=-|--input=-) wants_stdin=1 ;;
-    esac
-    # `gh gist create -` reads the gist itself from stdin.
-    [ "${cmd}" = "gist" ] && [ "${arg}" = "-" ] && wants_stdin=1
-    prev="${arg}"
-done
-
 # A file or an input taken into the payload, its NULs as line breaks: one NUL near the head has the word scan take
 # all that is sent for a binary file and look at its long runs of print alone, so a short word in a title would pass.
 take() {
     LC_ALL=C tr '\0' '\n' < "${1}" >> "${payload}"
 }
 
+# A payload read from stdin has to be captured to be scanned, then replayed to the real CLI. It is drained
+# only when the call asks for it: draining unconditionally would hang every ordinary call.
 if [ "${wants_stdin}" -eq 1 ]; then
     stdin_file="$(mktemp)"
     cat > "${stdin_file}"
     take "${stdin_file}"
 fi
 
-# File-backed bodies, notes, templates and API fields.
-add_file() {
-    [ -n "${1}" ] && [ -f "${1}" ] && take "${1}"
-}
-prev=""
-for arg in "$@"; do
-    case "${prev}" in
-        --body-file|--notes-file|--template|--input|-F|--field|-f|--raw-field)
-            case "${arg}" in
-                *=@*) add_file "${arg#*=@}" ;;
-                @*)   add_file "${arg#@}" ;;
-                -)    ;;
-                *)    add_file "${arg}" ;;
-            esac
-            ;;
-    esac
-    case "${arg}" in
-        --body-file=*|--notes-file=*|--template=*|--input=*)
-            value="${arg#*=}"
-            [ "${value}" = "-" ] || add_file "${value}"
-            ;;
-    esac
-    # A gist is its files: `gh gist create|edit <file>...` sends their contents.
-    if [ "${cmd}" = "gist" ]; then
-        case "${arg}" in
-            -*) ;;
-            *) add_file "${arg}" ;;
-        esac
+# File-backed bodies, notes, templates, API fields and gists.
+for value in ${files[@]+"${files[@]}"}; do
+    if [ -f "${value}" ]; then
+        take "${value}"
     fi
-    prev="${arg}"
-done
-for value in ${named[@]+"${named[@]}"}; do
-    add_file "${value}"
 done
 
 # A release's assets (`gh release create|upload <tag> <file>...`): their names and the text they hold are
@@ -255,7 +167,6 @@ esac
 # The call's arguments, NUL-separated: where it sends is read from them by the word list's
 # choice below and by the corpus scan.
 argv_file="$(mktemp)"
-trap 'cleanup; rm -f "${argv_file}"' EXIT
 printf '%s\0' "$@" > "${argv_file}"
 
 # The word list follows the repository the call sends to, as a push's does: the git settings of
@@ -284,7 +195,7 @@ fi
 
 # A secret key in what is sent. `gh secret set` is left out: it puts a value into the repository's
 # secret store, which is where a key belongs.
-if [ "${cmd} ${verb}" != "secret set" ] \
+if [ "${stored}" -ne 1 ] \
         && ! python3 "${GUARD_ROOT}/scanners/secrets/secret-scan.py" --fingerprints --name "gh ${cmd}" "${payload}" >&2; then
     printf '\n[gh-guard] refusing to send: this command carries what looks like a secret key, or could not be looked through (above).\n' >&2
     exit 1
@@ -319,7 +230,10 @@ if [ "${GUARD_CORPUS_SKIP:-0}" != "1" ]; then
     fi
 fi
 
+# `exec` runs no EXIT trap, and what this call carried must not stay on disk: it is removed here, with the
+# captured input already open for gh to read.
 if [ -n "${stdin_file}" ]; then
-    exec "${REAL_GH}" "$@" < "${stdin_file}"
+    exec < "${stdin_file}"
 fi
+cleanup
 exec "${REAL_GH}" "$@"

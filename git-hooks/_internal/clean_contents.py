@@ -1,13 +1,12 @@
-"""Which staged contents the word scan found nothing in, kept from one commit to the next. commit_checks.py asks
-it, so that a content is read once by every commit that brings it (agent-hooks/claude-code/looked_files.py holds
-the results, and its folder for the git hooks).
+"""Which contents of a commit (staged files, the message) the word scan found nothing in, kept from one commit
+to the next. commit_checks.py and message_checks.py ask it, so that a content is read once by every commit that
+brings it (agent-hooks/claude-code/looked_files.py holds the results, and its folder for the git hooks).
 """
 
 from __future__ import annotations
 
 import io
 import os
-import subprocess
 from pathlib import Path
 from typing import NamedTuple
 
@@ -20,23 +19,28 @@ class Staged(NamedTuple):
 
 
 class CleanContents:
-    """Which staged contents the word scan found nothing in, in the version of the scan and the list of now.
+    """Which contents the word scan found nothing in, in the version of the scan and the list of now.
     Where nothing can be told of that, it holds none and keeps none: every content is read."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, listed: str) -> None:
+        """`listed` is the repository's `guard.wordlist` ("" where it sets none)."""
         self.looked = None
         try:
             import looked_files
             if folder := looked_files.gate_folder():
-                # a replaced object is shown as what replaces it: the id then names another content than the scan's
-                replaced = subprocess.run(["git", "for-each-ref", "--count=1", "refs/replace/"], capture_output=True,
-                                          check=True).stdout
-                if not replaced:
-                    if table := os.environ.get("ANON_WORDS_FILE") or looked_files.list_of(Path.cwd(), timeout_s=None):
-                        self.table = str(table)
-                        self.looked = looked_files.LookedFiles.of_words(self.table, None, folder)
+                if table := os.environ.get("ANON_WORDS_FILE") or looked_files.list_named(listed, Path.cwd()):
+                    self.table = str(table)
+                    self.looked = looked_files.LookedFiles.of_words(self.table, None, folder)
         except Exception:  # noqa: BLE001 — a kept result only saves a read
             self.looked = None
+
+    def unindexed(self, path: str, content: bytes) -> Staged:
+        """A file that is in no index, such as a commit's message, as `holds` and `add` take it: under the id git
+        would give its content."""
+        if self.looked is None:     # nothing is asked or kept by it
+            return Staged(path, b"", "", b"")
+        import looked_files
+        return Staged(path, b"", looked_files.blob_id(io.BytesIO(content), len(content)), b"")
 
     def _key(self, change: Staged) -> str:
         return self.looked.key(os.path.basename(change.name), change.blob)

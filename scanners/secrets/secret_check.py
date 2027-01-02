@@ -13,11 +13,13 @@ from typing import NamedTuple
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE / "_internal"))
+import commit_numbers  # noqa: E402
 import dated_names  # noqa: E402
 import emptied_members  # noqa: E402
 import empty_assignments  # noqa: E402
 import gitleaks_run  # noqa: E402
 import integer_constants  # noqa: E402
+import key_exchange_names  # noqa: E402
 import printable_runs  # noqa: E402
 import secret_allow  # noqa: E402
 import shown_folders  # noqa: E402
@@ -77,7 +79,8 @@ def findings(parts: list[Part], *, binaries_as_runs: bool = False) -> list[Findi
 def _shown(part: Part, binaries_as_runs: bool) -> bytes:
     """What of the part the scanner is shown: what only reads as a key is blanked, byte for byte."""
     data = printable_runs.shown(part.data) if binaries_as_runs else part.data
-    for reads_as_no_key in (emptied_members, empty_assignments, dated_names, integer_constants, shown_folders):
+    for reads_as_no_key in (emptied_members, empty_assignments, dated_names, integer_constants, shown_folders,
+                            commit_numbers, key_exchange_names):
         data = reads_as_no_key.blanked(data)
     return stored_names.blanked(data, part.path)
 

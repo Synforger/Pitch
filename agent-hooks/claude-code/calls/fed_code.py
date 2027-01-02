@@ -7,6 +7,7 @@ feeds a command; which files are then read as its code is answered here, once fo
 
 from __future__ import annotations
 
+import functools
 import itertools
 import os
 import re
@@ -15,12 +16,17 @@ from collections.abc import Iterable, Sequence
 import code_options
 from calls import line_writes, program_runs
 from calls.languages import language_of
+from calls.line import Line, current
+from path_forms import base_name
 from programs import registry
 from shell_commands import _tokens, program_of
 
 #: The shells, as an alternation for a pattern: the programs that run a `-c` string as a command line.
 SHELLS = "|".join(re.escape(name) for name in sorted(registry.names_with("code", shell_option="-c")))
 SHELL = re.compile(SHELLS)
+
+#: The types of the words that hold nothing beside their letters (a Word of shell_commands does).
+PLAIN_TYPES = frozenset({str})
 
 #: Programs that write their words to their standard output.
 ECHOES = frozenset({"echo", "printf"})
@@ -36,7 +42,16 @@ PRINTED_AS_CODE = re.compile(r"\s*\$\(\s*((?:echo|printf)\s[^`]*)\)\s*")
 
 def takes_code_from_input(words: Sequence[str], substituted: bool) -> bool:
     """Whether a command runs an interpreter that takes its code from standard input, `substituted` where that is a
-    `<( … )` whose words stand after the program's options."""
+    `<( … )` whose words stand after the program's options.
+
+    Plain words are read once for the line being judged, which may settle what they name (program_runs.settled)."""
+    read = _code_from_input if PLAIN_TYPES.issuperset(map(type, words)) else _code_from_input.__wrapped__
+    return read(tuple(words), substituted, current())
+
+
+@functools.lru_cache(maxsize=None)
+def _code_from_input(words: tuple[str, ...], substituted: bool, _judged: Line | None) -> bool:
+    """takes_code_from_input of one command."""
     rest = program_of(list(words))[0]
     if not rest or language_of(rest[0]) is None:
         return False
@@ -49,7 +64,7 @@ def takes_code_from_input(words: Sequence[str], substituted: bool) -> bool:
 def parses_only(words: Sequence[str]) -> bool:
     """Whether a shell is told to read its code and run none of it (`bash -n`, `zsh -xn`)."""
     rest = program_of(list(words))[0]
-    if not rest or not SHELL.fullmatch(os.path.basename(rest[0])):
+    if not rest or not SHELL.fullmatch(base_name(rest[0])):
         return False
     flags = list(itertools.takewhile(lambda word: word.startswith(("-", "+")), rest[1:]))
     return any(re.fullmatch(r"-[A-Za-z]*n[A-Za-z]*", word) for word in flags) \
@@ -63,7 +78,7 @@ def fed_files(redirected: Sequence[str], previous: Sequence[str] | None, feeding
     takes its code there (`feeding`, the words of what writes into it; else None), also every file on disk from `here`
     that they name, or that the whole line names (`line_words`) where they use a variable or a substitution."""
     files = [str(name) for name in redirected]
-    if not files and previous and os.path.basename(previous[0]) == "cat":
+    if not files and previous and base_name(previous[0]) == "cat":
         files = [str(word) for word in previous[1:] if not word.startswith("-")]
     if feeding is None:
         return files
@@ -76,7 +91,7 @@ def files_handed(words: Sequence[str], lines: Sequence[str]) -> list[str]:
     """The command lines that run what a substitution hands a shell or an interpreter as its code (`words`, from the
     program on, and `lines`, the command lines handed on to be run): `python3 f` for `python3 -c "$(cat f)"`,
     `bash f` for `eval "$(< f)"`, and for a shell what an echo or a printf prints there."""
-    tool = os.path.basename(words[0]) if words else ""
+    tool = base_name(words[0]) if words else ""
     codes = [(line, "bash") for line in lines]
     if tool == "eval":      # an `eval` of a substitution hands on no line of its own
         codes.append((" ".join(words[1:]), "bash"))

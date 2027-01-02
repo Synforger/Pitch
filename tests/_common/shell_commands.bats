@@ -282,8 +282,81 @@ EOF"
     grep -q '"scp", "f", "h:"' <<< "${output}"
 }
 
-@test "shell_commands: a line read on from an earlier one that begins the same is read as from its head" {
+@test "shell_commands: a line that shares stretches with lines read before is read as with nothing kept" {
     run python3 "${BATS_TEST_DIRNAME}/_internal/read_on.py" "${GUARD_ROOT}/_common"
     [ "${status}" -eq 0 ] || { echo "${output}"; return 1; }
-    [ "${output}" = $'gone on from a head: many\ndiffer: 0' ] || { echo "${output}"; return 1; }
+    [ "${output}" = $'stretches taken from those kept: many\ndiffer: 0' ] || { echo "${output}"; return 1; }
+}
+
+@test "shell_commands: a script read again with a command put at its head is scanned where it changed alone" {
+    run python3 -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+import shell_commands as shell
+
+words = [0]
+scanned = shell._word
+
+
+def counted(*args):
+    words[0] += 1
+    return scanned(*args)
+
+
+shell._word = counted
+script = "".join(f"step{n} --flag value{n} | tee out{n}\ncat <<END >> out{n}\nline {n}\nEND\n" for n in range(300))
+
+
+def scans(line):
+    words[0] = 0
+    return shell._tokens(line), words[0]
+
+
+tokens, first = scans(script)
+again, second = scans("echo put ahead\n" + script)
+print(first, second)
+assert again[-len(tokens):] == tokens and second < first / 50
+# what is kept is bounded: past the limit it is all dropped, and reading goes on
+shell.STRETCHES_KEPT_CHARS = 1000
+for n in range(200):
+    shell._tokens(f"other{n} a b c d e f\nmore{n}\n")
+assert shell._kept_size[0] <= 1100 and scans(script.replace("value7 ", "value700 "))[0][:3] == tokens[:3]
+' "${GUARD_ROOT}/_common"
+    [ "${status}" -eq 0 ] || { echo "${output}"; return 1; }
+}
+
+@test "shell_commands: a command line inside a word is written ahead once, also by a second reading" {
+    run python3 -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+from shell_commands import WRITTEN_MARK as mark, with_inner_first as ahead
+
+for line in ("echo $(cd x)", "echo $(a) $(b)", "echo $(echo $(x))", "true; cat $(x) & ls $(y)",
+             "if test -n \"$(x)\"; then echo $(y); fi", "cat <<E\n$(x)\nE\necho $(y)", "true\necho $(x)"):
+    once = ahead(line)
+    assert once != line and ahead(once) == once, (line, once, ahead(once))
+# where what was written ahead does not run as the line reaches it, or is no command at all, it is written again
+for line in ("a && (@x\n); echo $(x)", "a || (@x\n); echo $(x)", "a |\n (@x\n); echo $(x)", "a |& # c\n (@x\n); echo $(x)",
+             "f() (@x\n); echo $(x)", "function f\n (@x\n); echo $(x)", "case v in\n (@x\n); echo $(x)",
+             "case v in a) ;;& (@x\n); echo $(x)", "case v in a) ;& (@x\n); echo $(x)", "( # (@x\n); echo $(x)"):
+    line = line.replace("(@", "( " + mark)
+    once = ahead(line)
+    assert once.count(mark) == 2 and ahead(once) == once, (line, once, ahead(once))
+' "${GUARD_ROOT}/_common"
+    [ "${status}" -eq 0 ] || { echo "${output}"; return 1; }
+}
+
+# What a command or a script holds runs as often as it is written, whatever it looks like: also a line this
+# reader has written, handed to another call of the hook, whose guard draws its own mark.
+@test "shell_commands: the same words typed ahead of a substitution are not taken for the guard's own" {
+    local typed=$' ( x\n); echo $(x)' write='import sys
+sys.path.insert(0, sys.argv[1])
+from shell_commands import with_inner_first
+line = with_inner_first(sys.argv[2])
+assert line.count("x\n); ") == int(sys.argv[3]) and with_inner_first(line) == line, repr(line)
+sys.stdout.write(line)'
+    run python3 -c "${write}" "${GUARD_ROOT}/_common" "${typed}" 2
+    [ "${status}" -eq 0 ] || { echo "${output}"; return 1; }
+    run python3 -c "${write}" "${GUARD_ROOT}/_common" "${output}" 3
+    [ "${status}" -eq 0 ] || { echo "${output}"; return 1; }
 }

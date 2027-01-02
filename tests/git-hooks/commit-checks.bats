@@ -210,27 +210,27 @@ PY
     stops
 }
 
-@test "commit-checks: a replaced object is not answered for by the kept result of what it replaces" {
-    stage a.txt "nothing here"
-    passes
-    local clean dirty
-    clean="$(git rev-parse :a.txt)"
-    dirty="$(printf 'signed %s\n' "${SENTINEL}" | git hash-object -w --stdin)"
-    git replace "${clean}" "${dirty}"
-    stops
-    git replace -d "${clean}"
-    passes
-}
-
-@test "commit-checks: nothing is kept of content that is not what git's object id names" {
+@test "commit-checks: a word in staged content is found though git replace shows another content for it" {
     printf 'signed %s\n' "${SENTINEL}" > a.txt && git add a.txt
     local dirty clean
     dirty="$(git rev-parse :a.txt)"
     clean="$(printf 'nothing here\n' | git hash-object -w --stdin)"
     git replace "${dirty}" "${clean}"
-    passes
+    stops
     git replace -d "${dirty}"
     stops
+}
+
+@test "commit-checks: content read as it is staged is kept as clean, whatever git replace shows for it" {
+    stage a.txt "nothing here"
+    local clean dirty
+    clean="$(git rev-parse :a.txt)"
+    dirty="$(printf 'signed %s\n' "${SENTINEL}" | git hash-object -w --stdin)"
+    git replace "${clean}" "${dirty}"
+    passes
+    git replace -d "${clean}"
+    passes
+    read_times 1 1
 }
 
 @test "commit-checks: a private key split between two files is looked for however often one of them was read" {
@@ -330,8 +330,234 @@ PY
     passes
     printf 'zebrafish\n' > "${BATS_TEST_TMPDIR}/strict.txt"
     git config guard.wordlist "${BATS_TEST_TMPDIR}/strict.txt"
-    printf '#!/bin/sh\ncase "$*" in *guard.wordlist*) sleep 2.5 ;; esac\nexec "%s" "$@"\n' "$(command -v git)" \
+    printf '#!/bin/sh\ncase "$*" in *guard*wordlist*) sleep 2.5 ;; esac\nexec "%s" "$@"\n' "$(command -v git)" \
         > "${BATS_TEST_TMPDIR}/bin/git"
     chmod +x "${BATS_TEST_TMPDIR}/bin/git"
     stops
+}
+
+# --- the commit's message (git-hooks/_internal/message_checks.py) -------------------------------
+
+# message_check <text> — the commit-msg of the installed copy over that message.
+message_check() {
+    printf '%s\n' "$1" > "${BATS_TEST_TMPDIR}/COMMIT_EDITMSG"
+    run bash "${GUARD}/git-hooks/commit-msg" "${BATS_TEST_TMPDIR}/COMMIT_EDITMSG"
+}
+message_passes() { message_check "$1"; [ "${status}" -eq 0 ] || { echo "${output}"; return 1; }; }
+message_stops() { message_check "$1"; [ "${status}" -eq 1 ] || { echo "status=${status} ${output}"; return 1; }; }
+# words_read <times> — the word scan ran that many times.
+words_read() { [ "$(runs names)" -eq "$1" ] || { echo "names ran $(runs names)"; return 1; }; }
+
+@test "commit-checks: a message found clean is not read for words again" {
+    message_passes "docs: nothing here"
+    message_passes "docs: nothing here"
+    [[ "${output}" == *"anon-scan: clean"* ]]
+    words_read 1
+    message_passes "docs: nothing hera"
+    words_read 2
+}
+
+@test "commit-checks: a word in a message is found again, never taken as kept" {
+    message_stops "docs: signed ${SENTINEL}"
+    message_stops "docs: signed ${SENTINEL}"
+    words_read 2
+}
+
+@test "commit-checks: a line added to the word list is held to a message read before it" {
+    message_passes "docs: the plan of zebrafish"
+    printf 'zebrafish\n' >> "${ANON_WORDS_FILE}"
+    message_stops "docs: the plan of zebrafish"
+}
+
+@test "commit-checks: after the word scan or the message checks changed, a message is read again" {
+    message_passes "docs: nothing here"
+    printf '# one more form\n' >> "${GUARD}/scanners/words/_internal/scan_files.pl"
+    message_passes "docs: nothing here"
+    words_read 2
+    printf '# one more rule\n' >> "${GUARD}/git-hooks/_internal/message_checks.py"
+    message_passes "docs: nothing here"
+    words_read 3
+}
+
+@test "commit-checks: a message whose kept result is broken, cannot be read or cannot be kept is read" {
+    message_passes "docs: nothing here"
+    local entry
+    for entry in $(kept_entries); do printf '["' > "${entry}"; done
+    message_passes "docs: nothing here"
+    words_read 2
+    chmod 000 $(kept_entries)
+    message_passes "docs: nothing here"
+    words_read 3
+    rm -rf "${KEPT}" && : > "${KEPT}"
+    message_passes "docs: nothing here"
+    message_passes "docs: nothing here"
+    words_read 5
+}
+
+@test "commit-checks: a key in a message is looked for at every commit, whatever is kept of its words" {
+    local message="docs: key = \"${FAKE_KEY}\""
+    message_stops "${message}"
+    message_stops "${message}"
+    mkdir -p "${GUARD_CONFIG_DIR:?}"
+    printf '%s # a fixture\n' "$(grep -o 'fp:[0-9a-f]*' <<< "${output}" | head -1)" \
+        > "${GUARD_CONFIG_DIR}/secret-allow.txt"
+    message_passes "${message}"
+    words_read 1
+    rm "${GUARD_CONFIG_DIR}/secret-allow.txt"
+    message_stops "${message}"
+}
+
+@test "commit-checks: a message changed under the word scan is not kept as clean" {
+    python3 - "${GUARD}/scanners/words/anon-scan.sh" <<'PY'
+import sys
+
+said = open(sys.argv[1]).read()
+under = '[ -z "${CHANGED_UNDER:-}" ] || echo "docs: nothing here" > "${CHANGED_UNDER}"\n'
+assert "set -uo pipefail\n" in said
+open(sys.argv[1], "w").write(said.replace("set -uo pipefail\n", "set -uo pipefail\n" + under))
+PY
+    CHANGED_UNDER="${BATS_TEST_TMPDIR}/COMMIT_EDITMSG" message_passes "docs: signed ${SENTINEL}"
+    message_stops "docs: signed ${SENTINEL}"
+}
+
+# failing_settings — git ends with 128 where it is asked for the settings a commit's checks go by, and the
+# repository holds its commits to a list of its own, which no commit has read yet.
+failing_settings() {
+    git remote set-url origin "${OTHER_URL}"
+    mv "${ANON_WORDS_FILE}" "${BATS_TEST_TMPDIR}/master.txt"
+    unset ANON_WORDS_FILE
+    export ANON_TRUTH_PATH="${BATS_TEST_TMPDIR}/master.txt"
+    printf 'zebrafish\n' > "${BATS_TEST_TMPDIR}/strict.txt"
+    git config guard.wordlist "${BATS_TEST_TMPDIR}/strict.txt"
+    printf '#!/bin/sh\ncase "$*" in *config*guard*wordlist*) exit 128 ;; esac\nexec "%s" "$@"\n' "$(command -v git)" \
+        > "${BATS_TEST_TMPDIR}/bin/git"
+    chmod +x "${BATS_TEST_TMPDIR}/bin/git"
+}
+
+@test "commit-checks: a commit is refused where git cannot say its settings, not read with another list" {
+    stage a.txt "the plan of zebrafish"
+    failing_settings
+    stops
+    [[ "${output}" == *"git config ended with 128"* ]]
+}
+
+@test "commit-checks: a message is refused where git cannot say the settings, not read with another list" {
+    failing_settings
+    message_stops "docs: the plan of zebrafish"
+    [[ "${output}" == *"git config ended with 128"* ]]
+}
+
+# stub_corpus — the installed copy's private-document scan is one that says which process it ran in, and ends as
+# STUB_ENDS tells it; the repository is one whose commits only that scan reads.
+stub_corpus() {
+    git config guard.scope corpus
+    cat > "${GUARD}/scanners/corpus/corpus-scan.py" <<'PY'
+import os
+import sys
+
+with open(os.environ["SCAN_LOG"] + ".corpus", "w") as ran:
+    ran.write(str(os.getpid()))
+ends = os.environ.get("STUB_ENDS", "")
+if ends == "raise":
+    raise RuntimeError("the scan broke")
+if ends == "words":
+    sys.exit("the scan said why")
+if ends:
+    sys.exit(int(ends))
+PY
+}
+
+@test "commit-checks: the private-document scan runs in the commit's own process, not in a python of its own" {
+    stub_corpus
+    stage a.txt "a plain line"
+    bash -c 'echo $$ > "$1.hook" && exec bash "$2"' _ "${SCAN_LOG}" "${GUARD}/git-hooks/pre-commit"
+    [ "$(cat "${SCAN_LOG}.corpus")" = "$(cat "${SCAN_LOG}.hook")" ]
+}
+
+@test "commit-checks: every way the private-document scan can end refuses the commit but a clean one" {
+    stub_corpus
+    stage a.txt "a plain line"
+    local ends
+    for ends in 1 2 raise words; do
+        STUB_ENDS="${ends}" stops || return 1
+    done
+    [[ "${output}" == *"the scan said why"* ]]
+    STUB_ENDS=0 passes
+    passes
+}
+
+@test "commit-checks: the python of a commit and of its message loads nothing of the machine's site" {
+    mkdir -p "${BATS_TEST_TMPDIR}/site"
+    cat > "${BATS_TEST_TMPDIR}/site/sitecustomize.py" <<'PY'
+import os
+import sys
+
+program = os.path.basename(next((word for word in sys.orig_argv[1:] if word.endswith(".py")), ""))
+if program in ("commit_checks.py", "message_checks.py"):
+    with open(os.environ["SCAN_LOG"] + ".site", "a") as ran:
+        ran.write(program + "\n")
+PY
+    stage a.txt "a plain line"
+    PYTHONPATH="${BATS_TEST_TMPDIR}/site" passes
+    PYTHONPATH="${BATS_TEST_TMPDIR}/site" message_passes "docs: a plain line"
+    [ ! -e "${SCAN_LOG}.site" ] || { cat "${SCAN_LOG}.site"; return 1; }
+}
+
+@test "commit-checks: the repository's kind and the allowed addresses are asked of git at once" {
+    mkdir -p "${BATS_TEST_TMPDIR}/slow"
+    cat > "${BATS_TEST_TMPDIR}/slow/git" <<STUB
+#!/bin/bash
+case " \$* " in
+    *exemptprefix*) : > "${BATS_TEST_TMPDIR}/slow/kind" ;;
+    *" guard.allowedEmails "*) : > "${BATS_TEST_TMPDIR}/slow/allowed" ;;
+    *) exec "$(command -v git)" "\$@" ;;
+esac
+for _ in \$(seq 100); do
+    [ -e "${BATS_TEST_TMPDIR}/slow/kind" ] && [ -e "${BATS_TEST_TMPDIR}/slow/allowed" ] &&
+        exec "$(command -v git)" "\$@"
+    sleep 0.02
+done
+echo alone >> "${BATS_TEST_TMPDIR}/slow/alone"
+exec "$(command -v git)" "\$@"
+STUB
+    chmod +x "${BATS_TEST_TMPDIR}/slow/git"
+    stage a.txt "a plain line"
+    PATH="${BATS_TEST_TMPDIR}/slow:${PATH}" passes
+    [ -e "${BATS_TEST_TMPDIR}/slow/kind" ]
+    [ ! -e "${BATS_TEST_TMPDIR}/slow/alone" ]
+}
+
+@test "commit-checks: a commit and a message whose shell told no kind are refused" {
+    stage a.txt "a plain line"
+    printf 'docs: a plain line\n' > "${BATS_TEST_TMPDIR}/COMMIT_EDITMSG"
+    local kind
+    for kind in "" "a plain word"; do
+        printf '%s' "${kind}" > "${BATS_TEST_TMPDIR}/kind"
+        run python3 "${GUARD}/git-hooks/_internal/commit_checks.py" "${BATS_TEST_TMPDIR}/kind" 0 /dev/null "${PWD}"
+        [ "${status}" -eq 1 ] || { echo "commit, ${kind}: ${status} ${output}"; return 1; }
+        [[ "${output}" == *"kind of this repository could not be told"* ]]
+        run python3 "${GUARD}/git-hooks/_internal/message_checks.py" "${BATS_TEST_TMPDIR}/kind" 0 \
+            "${BATS_TEST_TMPDIR}/COMMIT_EDITMSG"
+        [ "${status}" -eq 1 ] || { echo "message, ${kind}: ${status} ${output}"; return 1; }
+        [[ "${output}" == *"kind of this repository could not be told"* ]]
+    done
+}
+
+# The hooks run under whatever `bash` the caller's PATH finds: a git started outside a shell may find the one macOS
+# ships, and the pipes the checks are handed must reach them from it too.
+@test "commit-checks: the bash macOS ships hands the checks what they read through pipes" {
+    [ -x /bin/bash ] || skip "no /bin/bash"
+    stage a.txt "a plain line"
+    run /bin/bash "${GUARD}/git-hooks/pre-commit"
+    [ "${status}" -eq 0 ] || { echo "${output}"; return 1; }
+    printf 'docs: a plain line\n' > "${BATS_TEST_TMPDIR}/COMMIT_EDITMSG"
+    run /bin/bash "${GUARD}/git-hooks/commit-msg" "${BATS_TEST_TMPDIR}/COMMIT_EDITMSG"
+    [ "${status}" -eq 0 ] || { echo "${output}"; return 1; }
+    stage b.txt "contains ${SENTINEL} here"
+    run /bin/bash "${GUARD}/git-hooks/pre-commit"
+    [ "${status}" -eq 1 ] || { echo "status=${status} ${output}"; return 1; }
+    git config user.email stranger@example.com
+    run /bin/bash "${GUARD}/git-hooks/pre-commit"
+    [ "${status}" -eq 1 ]
+    [[ "${output}" == *"identity mismatch"* ]]
 }

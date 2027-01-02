@@ -340,6 +340,110 @@ called_in() { printf '07:44:15 INFO hooks: event=Stop cwd=%s%s\n' "$1" "$2"; }
     for n in 1 2 3 4 5 6 7; do [[ "${output}" == *"${n}.log:1:"* ]] || { echo "not told: ${n}"; return 1; }; done
 }
 
+# listed <field> <value> — an entry of a list of plugins, with the word near that the rule for these tokens looks for.
+listed() { printf '{"name":"source%s","source":{"url":"https://x.example/a","%s":"%s"}}\n' graph "$1" "$2"; }
+
+@test "secret-scan: a commit's number in a JSON field named for a commit is no key" {
+    mk_hex 40
+    listed reviewed_commit "${HEX}" > 1.json
+    listed gitCommitSha "${HEX}" > 2.json
+    listed commit "${HEX}" > 3.json
+    listed "commit-id" "${HEX}" > 4.json
+    { listed reviewed_commit "${HEX}"; listed reviewed_commit "${HEX}"; } | tr -d '\n' > 5.json
+    listed sha "${HEX}" > 6.json
+    listed marketplace_sha "${HEX}" > 7.json
+    run python3 "${SCAN}" 1.json 2.json 3.json 4.json 5.json 6.json 7.json
+    [ "$status" -eq 0 ] || { echo "told: ${output}"; return 1; }
+    [ -z "${output}" ]
+}
+
+@test "secret-scan: a key under another name, beside or in the place of a commit's number is told" {
+    local n
+    mk_hex 40
+    listed value "${HEX}" > 1.json
+    listed commit_token "${HEX}" > 2.json
+    listed access_key_commit "${HEX}" > 3.json
+    printf '{"name":"source%s","commit":"%s","value":"%s"}\n' graph "${HEX}" "${HEX}" > 4.json
+    listed commit "${FAKE_KEY}" > 5.json
+    printf 'source%s commit: %s\n' graph "${HEX}" > 6.json
+    # a user and a password, each in quotes of its own, are no field of JSON
+    printf 'curl -u "auto-commit":"%s" https://source%s.example/x\n' "${HEX}" graph > 7.json
+    run python3 "${SCAN}" 1.json 2.json 3.json 4.json 5.json 6.json 7.json
+    [ "$status" -eq 1 ]
+    for n in 1 2 3 4 5 6 7; do [[ "${output}" == *"${n}.json:1:"* ]] || { echo "not told: ${n}: ${output}"; return 1; }; done
+}
+
+# far_from_word <lines> — a number of 40 digits that many lines behind the word the rule for these tokens looks for.
+far_from_word() {
+    printf 'source%s\n' graph
+    seq -f 'entry %g' "$1"
+    printf 'is at %s\n' "${HEX}"
+}
+
+@test "secret-scan: a number of 40 digits is a token of Sourcegraph only where the word stands near, each time" {
+    local n
+    mk_hex 40
+    far_from_word 60 > 1.txt
+    { printf 'source%s ' graph; seq -s ' ' 900; printf ' %s\n' "${HEX}"; } | tr '\n' ' ' > 2.txt
+    { far_from_word 2000; seq -f 'entry %g' 2000; } > 3.txt
+    for n in 1 2 3 4 5; do
+        run python3 "${SCAN}" 1.txt 2.txt 3.txt
+        [ "$status" -eq 0 ] || { echo "told in round ${n}: ${output}"; return 1; }
+    done
+}
+
+@test "secret-scan: a token of Sourcegraph near its word, one that starts as they do, and another key far from it are told" {
+    local n
+    mk_hex 40
+    far_from_word 2 > 1.txt
+    { printf '%s\n' "${HEX}"; printf 'a\nb\nsource%s\n' graph; } > 2.txt
+    printf 'url https://source%s.example token %s\n' graph "${HEX}" > 3.txt
+    printf 'x sgp%s%s\n' _ "${HEX}" > 4.txt
+    printf 'x sgp%slocal_%s\n' _ "${HEX}" > 5.txt
+    { far_from_word 60 | head -60; printf 'api_%s = "%s"\n' key "${HEX}"; } > 6.txt
+    run python3 "${SCAN}" 1.txt 2.txt 3.txt 4.txt 5.txt 6.txt
+    [ "$status" -eq 1 ]
+    for n in 1 2 3 4 5 6; do [[ "${output}" == *"${n}.txt:"* ]] || { echo "not told: ${n}: ${output}"; return 1; }; done
+}
+
+@test "secret-scan: a token of Sourcegraph on the line under its variable's name is told, however far the word is" {
+    mk_hex 40
+    {
+        printf 'image: source%s/src-cli\n' graph
+        seq -f 'entry %g' 9
+        printf -- '- name: SRC_ACCESS%s\n  value: %s\n' _TOKEN "${HEX}"
+    } > 1.yaml
+    run python3 "${SCAN}" 1.yaml
+    [ "$status" -eq 1 ]
+    [[ "${output}" == *"1.yaml:12"* ]] || { echo "not told: ${output}"; return 1; }
+}
+
+# exchanged <value> — the line of a log that says how a connection's key was agreed on.
+exchanged() { printf 'INF Registered connection key_%s=%s protocol=quic\n' exchange "$1"; }
+
+@test "secret-scan: the public name of a way to exchange keys is no key" {
+    exchanged X25519MLKEM768 > 1.log
+    exchanged SecP384r1MLKEM1024 > 2.log
+    printf '{"level":"info","key_%s":"X25519MLKEM768","n":1}\n' exchange > 3.log
+    printf 'key_%s: "X25519Kyber768Draft00"\n' exchange > 4.log
+    run python3 "${SCAN}" 1.log 2.log 3.log 4.log
+    [ "$status" -eq 0 ] || { echo "told: ${output}"; return 1; }
+    [ -z "${output}" ]
+}
+
+@test "secret-scan: a key in the field of such a name, beside one, or such a name with more to it is told" {
+    local n plain
+    plain="$(python3 -c 'import random, string; print("".join(random.Random(4).sample(string.ascii_letters + string.digits, 40)))')"
+    exchanged "${plain}" > 1.log
+    exchanged "X25519MLKEM768${plain}" > 2.log
+    { exchanged X25519MLKEM768 | tr '\n' ' '; printf 'api_%s=%s\n' key "${plain}"; } > 3.log
+    printf 'private_key_%s=%s\n' exchange "${plain}" > 4.log
+    exchanged "X25519MLKEM768/${plain}" > 5.log
+    run python3 "${SCAN}" 1.log 2.log 3.log 4.log 5.log
+    [ "$status" -eq 1 ]
+    for n in 1 2 3 4 5; do [[ "${output}" == *"${n}.log:1:"* ]] || { echo "not told: ${n}: ${output}"; return 1; }; done
+}
+
 # stored <field> <value> — one field of a JSON object. The hash is put in as the test runs: written out, these lines are
 # what gitleaks takes for keys.
 stored() { printf '{"%s": "%s", "met": true}\n' "$1" "$2"; }
@@ -809,4 +913,31 @@ PY
     allow '*.zip  # the zips of this test'
     run python3 "${SCAN}" locked.zip broken.zip many.zip
     [ "$status" -eq 0 ] && [ -z "${output}" ] || { echo "${status} ${output}"; return 1; }
+}
+
+@test "secret-scan: the staged lines and the place of a merge's head are asked of git at once" {
+    git init -q "${BATS_TEST_TMPDIR}/asked-repo"
+    cd "${BATS_TEST_TMPDIR}/asked-repo" || return 1
+    echo "a plain line" > plain.txt
+    git add plain.txt
+    mkdir -p "${BATS_TEST_TMPDIR}/slow"
+    cat > "${BATS_TEST_TMPDIR}/slow/git" <<STUB
+#!/bin/bash
+case " \$* " in
+    *" diff --cached "*) : > "${BATS_TEST_TMPDIR}/slow/diff" ;;
+    *" --git-path MERGE_HEAD "*) : > "${BATS_TEST_TMPDIR}/slow/head" ;;
+    *) exec "$(command -v git)" "\$@" ;;
+esac
+for _ in \$(seq 100); do
+    [ -e "${BATS_TEST_TMPDIR}/slow/diff" ] && [ -e "${BATS_TEST_TMPDIR}/slow/head" ] && exec "$(command -v git)" "\$@"
+    sleep 0.02
+done
+echo alone >> "${BATS_TEST_TMPDIR}/slow/alone"
+exec "$(command -v git)" "\$@"
+STUB
+    chmod +x "${BATS_TEST_TMPDIR}/slow/git"
+    PATH="${BATS_TEST_TMPDIR}/slow:${PATH}" run python3 "${SCAN}" --staged
+    [ "$status" -eq 0 ]
+    [ -e "${BATS_TEST_TMPDIR}/slow/diff" ]
+    [ ! -e "${BATS_TEST_TMPDIR}/slow/alone" ]
 }
