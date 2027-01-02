@@ -130,8 +130,19 @@ ROW_SCREEN_LINE = re.compile(r"\[Deck の行の画面から [^\n]+#[0-9]+\]")
 SENTENCE_END = later_pattern(r"[。．！!\n]")
 # Line breaks `str.splitlines()` splits at that JSON writes as they are, and their escapes.
 LINE_BREAKS_IN_JSON = str.maketrans({c: f"\\u{ord(c):04x}" for c in "\x85\u2028\u2029"})
-# A tool whose last part says it drafts keeps the text in the operator's own account.
+# A tool whose last part says it drafts keeps the text in the operator's own account, when drafting is all its
+# name says (is_draft).
 DRAFT = re.compile(r"(^|_)drafts?(_|$)", re.I)
+# The words of a tool's name, however they are joined (`_`, `-`, case).
+NAME_WORD = re.compile(r"[A-Z]?[a-z0-9]+|[A-Z]+(?![a-z])")
+# Words of a name that say the call does more than keep a draft: it reaches someone, or it does two things.
+BEYOND_DRAFTING = frozenset({"send", "schedule", "publish", "submit", "deliver", "dispatch", "approve", "release",
+                             "share", "push", "and", "then"})
+# Words of a name that make, change or read a draft (`create_reply_draft`, `list_drafts`).
+DRAFT_WORK = frozenset({"create", "add", "new", "save", "write", "compose", "prepare", "generate", "update", "edit",
+                        "delete", "remove", "get", "list", "read", "search", "find", "fetch", "view"})
+# Tools whose name holds `send` and that only save a draft: Slack's `send_message_draft`.
+SAVES_A_MESSAGE = frozenset({"slack_send_message_draft"})
 SHOW = "Show the call in a ```send block and wait for the operator's order"
 # Input keys of a tool that change neither what the call runs nor where it acts: they label it or
 # say how long to wait for it, and a block shows what runs. Only Bash: a send tool's `description`
@@ -146,7 +157,18 @@ TAIL_PIECE = 256 * 1024
 
 
 def is_draft(tool: str) -> bool:
-    return bool(DRAFT.search(tool.rsplit("__", 1)[-1]))
+    """Whether a tool only drafts, so its call needs no order. Its name says `draft` and no word beyond drafting,
+    and either says what is done with a draft (`create_draft`) or drafts something (`draft_reply`): a name that
+    only ends in `draft` (`post_draft`) does something with one already made."""
+    name = tool.rsplit("__", 1)[-1]
+    if not DRAFT.search(name):
+        return False
+    if name.lower() in SAVES_A_MESSAGE:
+        return True
+    words = [word.lower() for word in NAME_WORD.findall(name)]
+    if BEYOND_DRAFTING.intersection(words):
+        return False
+    return bool(DRAFT_WORK.intersection(words)) or words[-1] not in ("draft", "drafts")
 
 
 def settings() -> tuple[list[str], list[str], list[str], list[str]]:
