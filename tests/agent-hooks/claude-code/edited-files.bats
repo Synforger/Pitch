@@ -92,3 +92,9 @@ let_through() {
 @test "edited-files: a replacement left open hides no text a later edit puts in" {
     refused_all "sed -i '' 's/x/cat <<NEVER/' m.sh; sed -i '' 's/echo end/${SKIPS}/' m.sh; bash m.sh"
 }
+
+@test "edited-files: a replacement of one word in a file of Python is a name there, not code of its own" {
+    printf '%s\n' 'import json, sys' "G = \"${GUARD_CONFIG_DIR}/entry\"" 'rows = ["notes.txt", G]' \
+        'json.dump(rows, open(sys.argv[1], "w"))' > "${TOOL}/rows.py"
+    let_through "sed -i '' 's/notes\\.txt/guard-owners.txt/g' rows.py; python3 rows.py out.json"
+}

@@ -166,7 +166,11 @@ def _read_beside(path: str, line: Line | None, read: Callable[[Path], str | None
                 continue
         elif not (key.startswith(line_writes.EDITED + "/") and _same_place(key[len(line_writes.EDITED):], path)):
             continue
-        texts += writes.texts.get(key, ())
+        found = writes.texts.get(key, ())
+        if key.startswith(line_writes.EDITED) and path.endswith(".py"):
+            # one word put into Python is a name or part of a string there; read alone it is taken for a name written
+            found = [text for text in found if len(text.split()) > 1]
+        texts += found
         for source in writes.copies.get(key, ()):
             texts += [each for each in (read(Path(source)), *written_at(source, COPY_DEPTH - 1, line, read))
                       if each is not None]
