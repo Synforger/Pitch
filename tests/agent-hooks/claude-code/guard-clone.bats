@@ -2146,3 +2146,26 @@ each_passed() {
         passed || { echo "refused: ${body}: ${output}"; return 1; }
     done
 }
+
+# long_sum <count> — a line of Python that adds that many strings, as deep a tree as that.
+long_sum() { printf "x = 'a'"; printf " + 'a'%.0s" $(seq "$1"); }
+
+@test "guard clone: a long expression beside a split of a held text is read, and passes" {
+    ask_setup
+    printf "import subprocess\n%s\nw = 'a b'.split()\nprint(x, w)\n" "$(long_sum 900)" > "${H}/s.py"
+    bash_in "${H}" "python3 ${H}/s.py"
+    passed || { echo "refused: ${output}"; return 1; }
+    bash_in "${H}" $'python3 <<\'E\'\n'"$(long_sum 900)"$'\nw = \'a b\'.split()\nprint(x, w)\nE'
+    passed || { echo "refused: ${output}"; return 1; }
+}
+
+@test "guard clone: a long expression beside words split and then changed still holds the clone" {
+    local f="${G}/a.txt" body
+    for body in "c = 'ls $f'.split(); c[0] = 'rm'; subprocess.run(c)" \
+                "n = 'é—語'; open('語 $f'.split()[1], 'w')" \
+                $'# 番\nc = (\'ls \'\n     \'語 '"$f"$'\').split(\n); c.insert(0, \'rm\'); subprocess.run(c)'; do
+        printf 'import subprocess\n%s\n%s\n' "$(long_sum 900)" "${body}" > "${H}/s.py"
+        bash_in "${H}" "python3 ${H}/s.py"
+        refused_as_clone || { echo "not refused as the clone's: ${body}: ${output}"; return 1; }
+    done
+}

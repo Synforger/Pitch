@@ -50,6 +50,7 @@ from __future__ import annotations
 
 import ast
 import functools
+import itertools
 import os
 import path_values
 import posixpath
@@ -156,22 +157,29 @@ def _reader(code: str) -> _Reader:
 
 def _splits_written_out(code: str) -> str:
     """`code` with each split of a string it holds written as the list it makes (`"rm x".split()` as `["rm", "x"]`),
-    so that what is done with the words is read as for a list written so."""
+    so that what is done with the words is read as for a list written so. Each list is written over the text where its
+    call stands, its lines kept: a long expression is read as before, as no tree is walked down or written out."""
     if "split" not in code:
         return code
-    reader, tree = _reader(code), own_tree(code)        # a tree of its own: its calls are replaced
-    made = False
-
-    class Lists(ast.NodeTransformer):
-        def visit_Call(self, node: ast.Call) -> ast.AST:
-            nonlocal made
-            self.generic_visit(node)
-            words = reader._split_string(node)
-            made = made or words is not node
-            return ast.copy_location(words, node)
-
-    tree = Lists().visit(tree)
-    return ast.unparse(ast.fix_missing_locations(tree)) if made else code
+    reader = _reader(code)
+    found = [(call, words) for call in reader._calls if (words := reader._split_string(call)) is not call]
+    if not found:
+        return code
+    lines = [line.encode("utf-8", "surrogatepass") for line in _lines_of(code)]    # a column counts bytes
+    starts = list(itertools.accumulate(map(len, lines), initial=0))
+    text = b"".join(lines)
+    spans = [(starts[call.lineno - 1] + call.col_offset, starts[call.end_lineno - 1] + call.end_col_offset, words)
+             for call, words in found]
+    parts: list[bytes] = []
+    kept = 0        # how far the text is taken up
+    for start, end, words in sorted(spans, key=lambda span: (span[0], -span[1])):
+        if start < kept:        # a call inside one already written over
+            continue
+        listed = ", ".join(repr(word.value) for word in words.elts)
+        below = "\n" * len(_lines_of(text[start:end].decode("utf-8", "surrogatepass"))[1:])
+        parts += [text[kept:start], f"[{listed}{below}]".encode("utf-8", "surrogatepass")]
+        kept = end
+    return b"".join([*parts, text[kept:]]).decode("utf-8", "surrogatepass")
 
 
 def _writes_reader(code: str) -> _Reader:
