@@ -3903,7 +3903,11 @@ an area, in that area's folders). With `tell`, `hand_after.py` looks after every
 the files stay where they are.
 
 Where it looks: the places the entry guard let the call write (`hand_after.expect`), the repository the
-command stands in and one it `cd`s to or names with `git -C`, and the session's work folder. In a
+command stands in and one it `cd`s to or names with `git -C`, and the session's work folder. Among the first,
+a name Python adds to a word the command hands it (`root + "/name"`, `root` taken from `sys.argv`) is looked at
+under that word; where the command does not tell the word (`"$(cat where)"`, an argument it does not hand), that
+is a destination not said. `/name` itself is looked at only where some folder on its way is there, since the rest of
+the command may write at it; else the look would walk `/` (`handed_joins.py`). In a
 repository that is what git does not hold as it is: changed, new, or committed during the window and at no
 remote. So the look does not rest on the guard having read the command right. The one exception is a command each part
 of which is on the short list of what only reads (`read_only.py`: `ls`, `cat`, `grep`, `git status` and the like, with
@@ -3914,6 +3918,8 @@ its look. A change of the guard's settings is told after such a command too, and
 operator are walked after it as after any call. A folder that is no repository is
 read with all below it, but for home, what is above it, the root of the platform and the folders right below that
 root: everyone writes below those, so only the files right in them are read, besides the places the guard named.
+A walk that goes through macOS's data volume (`/System/Volumes/Data`) comes to a folder that stands at the root too
+once, spelled from the root, as it is spelled where it is left out and where boundaries are drawn.
 
 It also looks at the folders the command line spells a path of (as a script's argument, in the list of a loop,
 inside a string) that are another boundary's to the session as it was before the call: 4 at
@@ -4088,8 +4094,8 @@ the entry guard lets no call write one, and it grows with every step, so each lo
 beside the records is looked at. The history of what was typed (`~/.claude*/history.jsonl`) is left out for the same
 reasons. So is the key Claude Code keeps for each session that runs (`~/.claude*/sessions/<process>.<64 hex digits>.key`):
 Claude Code makes one as any session starts, and the session it is of needs it. Nor is the signature it keeps of the
-limits it was handed (`~/.claude*/policy-limits.json.signature.json`), which it writes anew on its own, as long as the
-file holds a signature (a JWS) and its time alone: a file of that name that says anything else is looked at.
+limits and of the settings it was handed (`~/.claude*/policy-limits.json.signature.json`,
+`remote-settings.json.signature.json`), which it writes anew on its own, as long as the file holds a signature (a JWS) and its time alone: a file of that name that says anything else is looked at.
 Nor is anything in the folder the guard keeps its marks in, where that folder is now (`AREA_GUARD_STATE` of the guard's
 own process moves it; one a command line sets does not): the entry guard lets no session write there, and it holds tens
 of thousands of files that grow with every call. What lies beside it and above it is looked at.
