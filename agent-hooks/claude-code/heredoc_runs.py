@@ -22,7 +22,7 @@ import code_options
 import line_flow
 import line_shape
 import makefile_recipes
-from calls import languages, once_for_the_line, program_runs
+from calls import fed_code, languages, once_for_the_line, program_runs
 from programs import registry
 from shell_commands import program_of, whole_words
 
@@ -298,6 +298,25 @@ def how_run(line: str, stdin_runner: Runner) -> dict[int, str]:
                 how = "flow" if unspelled else ""
             if how := how or _written_and_run(flow, start, nodes, stdin_runner):
                 found[int(mark.group(1))] = how
+    return found
+
+
+def code_takers(line: str) -> dict[int, str]:
+    """For each mark of `line` (as how_run takes it) whose body a `cat` or a `tee` passes on to an interpreter that
+    takes its code from standard input (`cat <<E | python3`): that interpreter. A shell is how_run's to tell."""
+    try:
+        whole = line_shape.read(line)
+    except ValueError:
+        return {}
+    found: dict[int, str] = {}
+    for start in line_shape.every_node(whole):
+        marks = [int(mark.group(1)) for word in start.words if (mark := MARKED.fullmatch(word))]
+        if not marks or start.name not in ("cat", "tee"):
+            continue
+        for node in line_flow.Flow(whole, start).receivers:
+            if node is not start and languages.language_of(node.name) not in (None, "shell") \
+                    and fed_code.takes_code_from_input(node.words, False):
+                found |= dict.fromkeys(marks, node.name)
     return found
 
 

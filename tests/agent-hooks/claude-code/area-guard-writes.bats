@@ -1775,3 +1775,23 @@ twin_modules() {
         passed || { echo "refused: ${c}: ${output}"; return 1; }
     done
 }
+
+# each_in <folder> <denied|passed> <command>... — every command gets the verdict, typed in the folder.
+each_in() {
+    local folder="$1" verdict="$2" command
+    shift 2
+    for command in "$@"; do
+        bash_in "${folder}" "${command}"
+        "${verdict}" || { echo "not ${verdict}: ${command}: ${output}"; return 1; }
+    done
+}
+
+@test "area-guard: code a heredoc passes through cat into an interpreter writes what it would fed straight to it" {
+    read_case
+    local out="open('${PERSONAL}/c.txt','w').write('x')" own="open('${CASE}/received/c.txt','w').write('x')"
+    each_in "${H}" denied $'cat <<\'EOF\' | python3\n'"${out}"$'\nEOF' $'cat <<EOF | python3 -\n'"${out}"$'\nEOF' \
+        $'cat <<\'EOF\' | tee /tmp/seen.py | python3\n'"${out}"$'\nEOF' \
+        $'cat <<\'EOF\' | node\nrequire(\'fs\').writeFileSync(\''"${PERSONAL}"$'/d.txt\',\'x\')\nEOF'
+    each_in "${H}" passed $'cat <<\'EOF\' | python3\n'"${own}"$'\nEOF' $'cat <<\'EOF\' | python3 -c \'print(1)\'\n'"${out}"$'\nEOF' \
+        $'cat <<\'EOF\' | grep -c open\n'"${out}"$'\nEOF'
+}

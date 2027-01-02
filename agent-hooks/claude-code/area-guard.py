@@ -610,8 +610,10 @@ def _heredocs_of(command: str) -> Iterator[Heredoc]:
         line += command[pos:found.opening_start], f" {heredoc_runs.MARK.format(number)} ", \
             command[found.opening_end:found.line_end + 1]
         pos = after
-    ran = heredoc_runs.how_run("".join(line) + command[pos:], stdin_runner)
+    marked = "".join(line) + command[pos:]
+    ran, takers = heredoc_runs.how_run(marked, stdin_runner), heredoc_runs.code_takers(marked)
     for number, (found, _) in enumerate(opened):
+        found = found._replace(program=takers.get(number, found.program))
         program = os.path.basename(found.program)
         if (how := ran.get(number)) and not SHELL_CODE.fullmatch(program) and calls.language_of(program) is None \
                 and not heredoc_runs.runs_other_language(command[found.line_end + 1:found.body_end]):
@@ -6907,15 +6909,20 @@ def _python_runs_of(command: str, cwd: str, depth: int, source: Source,
             if values else words
 
     line, fed = split_heredocs(written)
-    bodies = iter([body for _, body in fed])
+    bodies = iter(fed)
     steps = read_steps(line, written=written)
     standing = Standing(cwd, line=line)
     for index, (words, redirects, here_string, ended_by) in enumerate(steps):
         # Each `<<` of the line opens the next heredoc's body.
-        given = [next(bodies, "") for operator, _ in redirects if operator == "<<"]
+        opened = [next(bodies, ("", "")) for operator, _ in redirects if operator == "<<"]
+        given = [body for _, body in opened]
         given += [here_string] if here_string is not None else []
         rest, lines, nested = program_words(words)
         places = standing.of_call(words)
+        # a body a `cat` passes on to a Python is that Python's (read_heredocs)
+        if rest and os.path.basename(rest[0]) in ("cat", "tee"):
+            yield from ((body, [], here, source) for program, body in opened for here in places
+                        if calls.language_of(program) == "python")
         for code in [*lines, *map(shlex.join, nested)]:
             for here in places:
                 yield from python_runs(code, here, depth + 1, source, filled)
