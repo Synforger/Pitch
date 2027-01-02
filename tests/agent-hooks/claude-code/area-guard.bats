@@ -362,6 +362,23 @@ setup_script() {
     done
 }
 
+# A `shift` behind nothing but names being set surely runs, and once: what is left is the words behind it alone.
+@test "area-guard: a shift behind the names a script sets takes its words away, and one that may not run keeps them" {
+    local held="${GUARD_CONFIG_DIR}/areas.txt" free="${H}/scratch/old" body
+    for body in $'kept=$1; shift\nrm "$@"' $'set -eu\nkept="$1" other=x; shift;\nrm "$1"'; do
+        init_script "${body}"
+        bash_in "${PERSONAL}" "bash init.sh ${held} ${free}"; passed || { echo "refused: ${body}: ${output}"; return 1; }
+        bash_in "${PERSONAL}" "bash init.sh ${free} ${held}"
+        denied || { echo "passed: ${body}: ${output}"; return 1; }
+    done
+    for body in $'[ -e x ] && kept=$1; shift 3\nrm "$1"' $'if [ -e x ]; then\nkept=$1; shift\nfi\nrm "$1"' \
+                $'kept=$1 # one; shift\nrm "$1"' $'kept=$1; shift 3\nrm "$1"'; do
+        init_script "${body}"
+        bash_in "${PERSONAL}" "bash init.sh ${held} ${free}"
+        denied || { echo "passed: ${body}: ${output}"; return 1; }
+    done
+}
+
 # `cd ""` stays where it stands: a word the call does not give is read there too, not at HOME alone.
 @test "area-guard: a word the call does not give is read where the script stands" {
     init_script 'cd "${2:-}"' 'git commit -qm x'
