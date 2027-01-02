@@ -12616,6 +12616,8 @@ def earlier_looks_refusal(tool: str, args: dict, cwd: str, areas, marks: set[str
         return [real(place, cwd) for place in (*found, *([written] if written else []), *([cwd] if sends() else []))]
 
     def carried() -> list[Path] | None:
+        if tool in outgoing_module().WEB_LOOKUPS:       # all it sends is in the call: no file goes with it
+            return []
         command = args.get("command", "") if tool == "Bash" else ""
         if not HANDS_ON_BY_NAME.search(command) or takes_out(tool, args, cwd, tabs, HANDS_ON_OTHERWISE):
             return None

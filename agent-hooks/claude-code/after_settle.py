@@ -21,7 +21,8 @@ began, which is all such a look lists. A read of a folder waits BRIEF_S for such
 was there before the look, as it would have before that call's own check had ended.
 
 Where a call takes something out only by a commit or by `tabs` commands, and its words tell every file that may
-carry, only the looks count that may list one of those files: a call that carries no file waits for none.
+carry, only the looks count that may list one of those files: a call that carries no file waits for none, as a search
+or a fetch on the web, whose words are all in the call.
 
 A `tabs` send does not wait for a look of its own session where the files it carries, checked before the call by the
 checks of a look, are held for nothing (carried_check.py): what the look finds in other files is told after.
