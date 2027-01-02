@@ -3359,11 +3359,12 @@ def gh_named(argv: list[str]) -> set[str]:
 
 def gh_destinations(argv: list[str], cwd: Path) -> set[str]:
     """What the choice of a gh call's word list asks about (gh-shim): the repositories gh picks, and each one the
-    call names that is not the folder's and is not private, written as no clone is found by, so that the
-    operator's whole list judges what goes there."""
-    named = gh_named(argv)
-    elsewhere = named - remote_repos(cwd) if named else set()
-    return gh_chosen(argv, cwd) | {f"named:{slug}" for slug in elsewhere if visibility(slug) != "private"}
+    call names beside them that is not the folder's and is not private, written as no clone is found by, so that
+    the operator's whole list judges what goes there. The address `-R` takes is the one gh picks."""
+    chosen = gh_chosen(argv, cwd)
+    beside = gh_named(argv) - chosen
+    elsewhere = beside - remote_repos(cwd) if beside else set()
+    return chosen | {f"named:{slug}" for slug in elsewhere if visibility(slug) != "private"}
 
 
 def gh_place(argv: list[str], sender: Path, areas: dict[str, list[Path]]) -> Path | None:
