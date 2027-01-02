@@ -5156,9 +5156,11 @@ def deployed_clones(home: str) -> tuple[Path, ...]:
 
 
 def in_guard_clone(path: Path) -> bool:
-    """Whether a path is a deployed clone of the guard, or lies inside one."""
+    """Whether a path is a deployed clone of the guard, or lies inside one, in whatever case and composition either
+    is spelled (path_forms.holds): a question whose yes refuses. What lets a file pass as the guard's own
+    (deployed_file, guard_source) is asked letter for letter."""
     path = real(path)
-    return any(clone == path or clone in path.parents for clone in deployed_clones(str(Path.home())))
+    return any(holds(clone, path) for clone in deployed_clones(str(Path.home())))
 
 
 @functools.lru_cache(maxsize=None)
@@ -7302,10 +7304,12 @@ def code_sends(command: str, cwd: str) -> tuple[list[tuple[Path, list[str], str]
     return found, unread
 
 
-def clone_of_worktree(place: Path, clones: tuple[Path, ...] | None = None) -> Path | None:
+def clone_of_worktree(place: Path, clones: tuple[Path, ...] | None = None, *,
+                      as_written: bool = False) -> Path | None:
     """The deployed clone of the guard (or of `clones`) a folder lies in a worktree of, or None: the `.git` file
     at the top of the worktree leads into the clone's `.git/worktrees` (a worktree shares the clone's refs and
-    settings)."""
+    settings). The two are compared in whatever case either is spelled, `as_written` letter for letter: for a yes
+    that does not refuse."""
     clones = deployed_clones(str(Path.home())) if clones is None else clones
     for folder in (place, *place.parents):
         marker = folder / ".git"
@@ -7319,7 +7323,8 @@ def clone_of_worktree(place: Path, clones: tuple[Path, ...] | None = None) -> Pa
             if not text.startswith("gitdir:"):
                 return None
             gitdir = real(text.partition(":")[2].strip(), str(folder))
-            return next((clone for clone in clones if real(clone / ".git" / "worktrees") in gitdir.parents), None)
+            below = holds_as_written if as_written else holds_below
+            return next((clone for clone in clones if below(real(clone / ".git" / "worktrees"), gitdir)), None)
     return None
 
 
@@ -7327,10 +7332,10 @@ def clone_of_worktree(place: Path, clones: tuple[Path, ...] | None = None) -> Pa
 def guard_source(path: Path) -> bool:
     """Whether a file lies in a deployed clone of the guard, or in a worktree git lists of one: the `.git` file at
     the top of the worktree leads to an entry of the clone that leads back to it."""
-    if in_guard_clone(path):
-        return True
     path = real(path)
-    if clone_of_worktree(path.parent) is None:
+    if any(holds_as_written(clone, path) for clone in deployed_clones(str(Path.home()))):
+        return True
+    if clone_of_worktree(path.parent, as_written=True) is None:
         return False
     marker = next(folder / ".git" for folder in path.parents if (folder / ".git").is_file())
     gitdir = real(marker.read_text(errors="replace").partition(":")[2].strip(), str(marker.parent))
@@ -7349,10 +7354,10 @@ def named_outside_clone(name: str, folders: Sequence[Path]) -> bool:
 
 
 def named_in_clone(name: str, folders: Sequence[Path]) -> bool:
-    """Whether the folder a git call names, spelled out, lies in a deployed clone of the guard from any folder the
-    call may run in."""
-    return not (UNKNOWN.search(name) or GLOB.search(name)) \
-        and any(in_guard_clone(real(os.path.expanduser(name), str(folder))) for folder in folders)
+    """Whether the folder a git call names lies in a deployed clone of the guard from any folder the call may run
+    in, read as a written path is: a substitution that only prints a word is that word, and a part not told is
+    taken as a name, so the folders spelled ahead of it still count."""
+    return any(in_guard_clone(real(os.path.expanduser(as_printed(name)), str(folder))) for folder in folders)
 
 
 def clone_git_refusal(command: str, cwd: str) -> str | None:
@@ -8591,7 +8596,8 @@ def _send_places(command: str, cwd: str, depth: int, given: tuple[tuple[str, str
             if sub and not place:
                 # a clone checks out into a work tree it is told, and writes the config of a common dir it is given
                 told = ("a work tree or common dir",) if sub == "clone" and (work_tree or common_dirs) else ()
-                git_calls.append(((repo, *git_dirs), sub, tuple(rest), (*settings, *sorted(under), *told)))
+                git_calls.append(((repo, *git_dirs, *common_dirs), sub, tuple(rest),
+                                  (*settings, *sorted(under), *told)))
                 new.add_call((repo, *git_dirs), settings, sub, rest)
             elif sub:
                 new.add_outside(f"git {sub} in a folder only known as it runs ({place})")

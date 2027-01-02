@@ -2063,3 +2063,53 @@ exported() {
         passed || { echo "refused: ${c}: ${output}"; return 1; }
     done
 }
+
+# each_refused <folder> <command...> / each_passed <folder> <command...> — every command, run in that folder, is
+# refused as the clone's / passes; the first that does not is named.
+each_refused() {
+    local folder="$1" c
+    for c in "${@:2}"; do
+        bash_in "${folder}" "${c}"
+        refused_as_clone || { echo "not refused as the clone's, in ${folder}: ${c}"; return 1; }
+    done
+}
+each_passed() {
+    local folder="$1" c
+    for c in "${@:2}"; do
+        bash_in "${folder}" "${c}"
+        passed || { echo "not passed, in ${folder}: ${c}: ${output}"; return 1; }
+    done
+}
+
+@test "guard clone: the clone is known in whatever case a command spells it" {
+    local url="${H}/pub/guard.git" upper="${H}/tools/GUARD"
+    each_refused "${H}" "echo x > ${upper}/a.txt" "touch ${upper}/b.txt" "rm ${upper}/agent-hooks/cache.json" \
+        "mkdir -p ${upper}/x && echo x > ${upper}/x/y" "git -C ${upper} commit --allow-empty -m x" \
+        "cd ${upper} && git clone ${url}" "git clone ${url} ${upper}/x" "git -C ${OTHER} push ${upper} HEAD:feature/x"
+}
+
+@test "guard clone: a worktree whose .git file spells the clone in another case is a worktree of it still" {
+    printf 'gitdir: %s/.git/worktrees/feature\n' "${H}/tools/GUARD" > "${WT}/.git"
+    each_refused "${H}" "git -C ${WT} update-ref refs/heads/develop HEAD"
+}
+
+@test "guard clone: a git clone given the clone as its common dir or work tree is refused from outside it" {
+    local url="${H}/pub/guard.git" new="${H}/repos/new" git_dir="${G}/.git"
+    each_refused "${H}" "GIT_COMMON_DIR=${git_dir} git clone ${url} ${new}" \
+        "export GIT_COMMON_DIR=${git_dir}; git clone ${url} ${new}" \
+        "env GIT_COMMON_DIR=${git_dir} git clone ${url} ${new}" \
+        "GIT_COMMON_DIR=${H}/tools/GUARD/.git git clone ${url} ${new}" \
+        "GIT_WORK_TREE=${G}/x git clone ${url} ${new}"
+    each_passed "${H}" "GIT_COMMON_DIR=${OTHER}/.git git clone ${url} ${new}" \
+        "GIT_WORK_TREE=${OTHER}/x git clone ${url} ${new}"
+}
+
+@test "guard clone: a clone's destination is judged by the folders it tells: a part not told, or printed" {
+    local url="${H}/pub/guard.git" from
+    for from in "${H}" "${WT}"; do
+        each_refused "${from}" "git clone ${url} \"${G}/\$NOPE/x\"" "git clone ${url} \"\$(echo ${G})/x\"" \
+            "git clone ${url} \"\`echo ${G}\`/x\""
+        each_passed "${from}" "git clone ${url} \"${H}/repos/\$NOPE/x\"" "git clone ${url} \"\$(echo ${H}/repos)/x\"" \
+            "git clone ${url} \"\$NOPE/x\""
+    done
+}
