@@ -1219,7 +1219,8 @@ step earlier, before each tool call, from the same `areas.txt`:
   role (`roles.txt`, below) the session may see whose folder reaches every area
   the call wanted, with the command that asks it (`tabs send <role> <file>`),
   or a session that works there when no role does.
-- A session that reads inside an area (a `Read` / `Grep` / `Glob` target, an
+- A session that reads inside an area (a `Read` / `Grep` / `Glob` target, a file
+  an `Artifact` call publishes or uploads (under its `root` too), an
   area path a `Bash` command names, a `Bash` working directory) is marked
   with the name of the area the path is in. A command names a path where the
   path **stands by itself**:
@@ -4676,7 +4677,8 @@ As with `>`, this holds while agents cannot type as the operator or reach the
 other machine's client themselves: block the client's typing endpoint, and
 declare the other machine's host (`host:<name>   block`).
 
-A reading call and a tool that drafts (its name says `draft`) need no order.
+A reading call and a tool that only drafts (its name says `draft` and nothing
+beyond drafting: `create_draft`, not `send_draft`) need no order.
 A command (`curl` and the like) is matched against a shown call only when
 everything it sends is written in the command itself: a body in `-d '...'`, or
 in a heredoc whose delimiter is quoted (`<<'EOF'`). A body it reads from a
@@ -5060,6 +5062,8 @@ What the guard is for is in *What it watches*; these lie outside it.
 - A pushed file is compared byte for byte (*A whole file the private side holds*): an image saved
   again, resized or put inside a zip or an Office file is another file. Nor is an image found that
   lies outside any repository or that a repository does not track, and a `gh` upload is not compared.
+- `gh ssh-key add`, `gh gpg-key add` and `gh repo deploy-key add` send a
+  public key: what the key file holds is not scanned.
 - What a send carries in another spelling is not read: base64, a copy joined
   with `-` or another sign, an address taken from the environment.
 - `dig`, `ping`, `telnet` and `open` are not read as sends, nor are

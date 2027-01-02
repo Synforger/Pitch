@@ -12885,6 +12885,10 @@ def main() -> int:
 
     if tool in READS:
         touched += without_files(read_places(tool, args, cwd, areas), guard_tab_reads_files(tool, args, cwd))
+    elif tool == "Artifact" and not outgoing_module().reads_only(tool, args):
+        # What it publishes or uploads is handed on by name: read, as the files a command names are.
+        published = [real(file) for file in outgoing_module().local_files(args, cwd)]
+        touched += without_files(published, guard_tab_reads_files(tool, args, cwd))
     elif tool == "Bash":
         command = args.get("command", "")
         changed = changed_boundaries(command, cwd, boundaries)

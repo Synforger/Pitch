@@ -408,3 +408,38 @@ repository_forms() {
         denied || { echo "passed: ${command}: ${output}"; return 1; }
     done
 }
+
+# --- whether a gh call sends (gh_sends), read as gh-guard reads it -----------------------
+
+@test "gh sends: an option's value that spells a read, and fields run together with a switch, are sends" {
+    read_case
+    local command
+    for command in "gh pr -t status create -b x" "gh issue --title list create --body x" "gh label -c view create x" \
+            "gh api repos/o/r/issues -if body=x" "gh api repos/o/r/issues -iF body=x"; do
+        bash_in "${PERSONAL}" "${command}"
+        denied || { echo "not refused: ${command}"; return 1; }
+    done
+}
+
+@test "gh sends: a read with its options joined or behind the verb passes, as does a command with no verb" {
+    read_case
+    local command
+    for command in "gh pr view 3 -R o/r" "gh pr --repo=o/r list" "gh api repos/o/r -i -q .name" "gh auth status" \
+            "gh search repos x -L 5" "gh --version" "gh pr --help"; do
+        bash_in "${PERSONAL}" "${command}"
+        passed || { echo "refused: ${command}: ${output}"; return 1; }
+    done
+}
+
+@test "gh sends: the read-only verbs of the program table are the ones gh-guard reads with" {
+    run python3 -c '
+import sys
+root = sys.argv[1]
+sys.path[:0] = [root + "/agent-hooks/claude-code", root + "/gh-shim/_internal"]
+import call_words
+from programs import registry
+print(sorted(registry.words_of("gh", "sends", "except_subcommands") ^ call_words.READ_VERBS))
+' "${GUARD_ROOT}"
+    [ "$status" -eq 0 ]
+    [ "$output" = "[]" ]
+}
