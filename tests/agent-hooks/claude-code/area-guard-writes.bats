@@ -1757,3 +1757,21 @@ twin_modules() {
     bash_in "${WORK}" "bash c.sh; ${TWIN}"
     passed || { echo "held: ${output}"; return 1; }
 }
+
+@test "area-guard: a file written in another case than python reads it by is held all the same" {
+    mkdir -p "${H}/repos/spelled/pkg"
+    : > "${H}/repos/spelled/mod.py"
+    local c
+    for c in "printf 'x = 1' > MOD.py && python3 -c 'import mod'" \
+             "printf 'x = 1' > PKG/mod.py && python3 -c 'from pkg import mod'" \
+             "printf 'x = 1' > Pkg/__INIT__.py && python3 -c 'import pkg'"; do
+        bash_in "${H}/repos/spelled" "${c}"
+        denied || { echo "passed: ${c}: ${output}"; return 1; }
+        [[ "${output}" == *"write the file in one command and run it in the next"* ]] || { echo "${c}: ${output}"; return 1; }
+    done
+    for c in "printf 'x = 1' > ${H}/elsewhere/MOD.py && python3 -c 'import mod'" \
+             "printf 'x' > NOTES.py && python3 -c 'import mod'"; do
+        bash_in "${H}/repos/spelled" "${c}"
+        passed || { echo "refused: ${c}: ${output}"; return 1; }
+    done
+}

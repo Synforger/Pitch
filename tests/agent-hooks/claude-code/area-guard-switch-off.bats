@@ -1256,3 +1256,46 @@ ZSH_SPELLINGS=('$=d' '$^d' '$~d' '${=d}' '${^d}' '${~d}' '${(e)d}' '${d:A}' '$d:
         passed || { echo "refused: ${command}"; return 1; }
     done
 }
+
+@test "area-guard: the folder of transcripts is known in whatever case it, the config folder and the home are spelled" {
+    local upper_home c
+    upper_home="${H%/*}/$(basename "${H}" | tr '[:lower:]' '[:upper:]')"
+    mkdir -p "${H}/.claude/projects/p/memory"
+    for c in "rm -rf ${H}/.claude/PROJECTS" "mv ${H}/.claude/PROJECTS ${H}/elsewhere" "rm -rf ${H}/.CLAUDE/projects" \
+             "rm -rf ${H}/.claude/PROJECTS/p/MEMORY" "rm -rf ${upper_home}/.claude/projects" \
+             "echo x > ${upper_home}/.claude/projects/p/a.jsonl" "rm -rf ${upper_home}"; do
+        bash_in "${H}" "${c}"
+        denied || { echo "passed: ${c}"; return 1; }
+    done
+    # a project's memory is the project's own, spelled as Claude Code makes it, and the same words name nothing of
+    # the records outside a config folder
+    for c in "rm -rf ${H}/.claude/projects/p/memory" "rm -rf ${H}/.claude/PROJECTS/p/memory" \
+             "rm -rf ${H}/scratch/PROJECTS" "mv ${H}/scratch/PROJECTS ${H}/elsewhere" \
+             "echo x > ${upper_home}/scratch/a.jsonl"; do
+        bash_in "${H}" "${c}"
+        passed || { echo "refused: ${c}: ${output}"; return 1; }
+    done
+}
+
+@test "area-guard: the history of what was typed is kept in whatever case the home folder is spelled" {
+    local upper_home="${H%/*}/$(basename "${H}" | tr '[:lower:]' '[:upper:]')"
+    bash_in "${H}" "echo x > ${upper_home}/.claude/history.jsonl"; denied
+    write_to "${upper_home}/.Claude/history.jsonl"; denied
+    bash_in "${H}" "echo x > ${upper_home}/scratch/history.jsonl"; passed
+}
+
+@test "area-guard: a record read through another case of its folders marks what its session had read" {
+    local id="3d4e5f6a-7b8c-4d9e-8f0a-1b2c3d4e5f6a" upper_home
+    upper_home="${H%/*}/$(basename "${H}" | tr '[:lower:]' '[:upper:]')"
+    record_of "${id}" client
+    export GUARD_WORK_FOLDER="${CASE}"
+    agent Read file_path "${upper_home}/.claude/projects/-work/${id}.jsonl" "${H}" s2
+    [ "$(jq -c .areas "${AREA_GUARD_STATE}/s2.json")" = '["client"]' ] || { echo "read: ${output}"; return 1; }
+    # a folder in another case is read only where the disk takes it for the folder
+    if [ -d "${H}/.claude/PROJECTS" ]; then
+        export GUARD_WORK_FOLDER="${PERSONAL}"
+        bash_in "${H}" "grep -rn notes ${H}/.claude/PROJECTS" s3; denied
+        [[ "${output}" == *"this call reads inside client"* ]]
+    fi
+    unset GUARD_WORK_FOLDER
+}

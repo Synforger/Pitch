@@ -13,6 +13,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 from later import later_pattern
+from path_forms import compared_names, holds
 
 #: Git's system-wide files, where the machine keeps them: the system's, Homebrew's (both prefixes) and the command
 #: line tools'. `git config --system --list --show-origin` names the one a machine reads; the prefix of a Homebrew
@@ -111,20 +112,20 @@ def system_files(prefix: str = "") -> frozenset[str]:
 def kind(path: Path, home: Path, *, config_home: str = "", system: frozenset[str] = frozenset()) -> str | None:
     """What a file (resolved) is among the files of settings: "git" for one of git's own that is read whoever runs it
     (`system` is the machine's, as the links lead), "ssh" for ssh's, or None. The operator's `~/.config/git/config`
-    counts whether or not `XDG_CONFIG_HOME` names it, as git reads it either way."""
-    if path.as_posix() in system:
+    counts whether or not `XDG_CONFIG_HOME` names it, as git reads it either way. The names are compared
+    without case and composed: a file system that takes either opens the same file."""
+    names = compared_names(path)
+    if names in {compared_names(Path(file)) for file in system}:
         return "git"
-    owned = {home / ".gitconfig", home / ".config" / "git" / "config",
-             *([Path(config_home) / "git" / "config"] if config_home else [])}
-    if path in owned:
+    owned = [home / ".gitconfig", home / ".config" / "git" / "config",
+             *([Path(config_home) / "git" / "config"] if config_home else [])]
+    if names in map(compared_names, owned):
         return "git"
-    if path.name in ("config", "config.worktree") and ".git" in path.parts[:-1]:
+    if names[-1] in ("config", "config.worktree") and ".git" in names[:-1]:
         return "repository"
-    try:
-        relative = path.relative_to(home).as_posix()
-    except ValueError:
+    if not holds(home, path):
         return None
-    return "ssh" if relative in SSH_FILES else None
+    return "ssh" if "/".join(names[len(home.parts):]) in SSH_FILES else None
 
 
 def target_of(args: list[str]) -> tuple[str, str]:
