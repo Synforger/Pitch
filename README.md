@@ -1574,9 +1574,14 @@ step earlier, before each tool call, from the same `areas.txt`:
   `-f` file, that has `system` or a pipe outside its strings, comments and
   regular expressions (`agent-hooks/claude-code/programs/awk.toml`), and what it
   hands over is judged for switching the guards off as a typed command is. A
-  program of `awk` that starts nothing is judged by its words. A value handed with
-  `-v`, a command the code puts together of pieces and `awk` inside a shell's `-c`
-  string are not read for that judgement.
+  program of `awk` that starts nothing is judged by its words. A value `-v` hands
+  a program that starts one is judged as a command too.
+  For switching the guards off, each string of more than one word in Node, Ruby,
+  Perl or AppleScript code that calls a shell is likewise judged as a typed command
+  (a value filled into it standing as not told), in code a shell's `-c` string
+  starts as well. Not read for that: a command the code puts together of pieces,
+  Perl's `qx{…}`, a file removed by the language's own function
+  (`unlink glob(…)`), and the command a `sed` script of GNU runs with `e`.
   A relative name is a file of the folder the
   command stands in when it reaches that word: `cd`, `pushd` / `popd` move it
   and a `( … )` subshell gives the place back, so `cd /a && echo x > out`
