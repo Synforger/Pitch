@@ -479,7 +479,21 @@ def git_skip(code: str) -> str | None:
         reader = _reader(code)
     except (SyntaxError, ValueError):
         return None
-    return reader.git_skip()
+    found = reader.git_skip()
+    return found[1] if found else None
+
+
+def skip_line(code: str, line: str | None) -> int | None:
+    """The line of `code` whose call runs the command line `line` (commands_run), or else whose call is handed git
+    with a way to skip its hooks (git_skip); None where no call tells. For a refusal that names the place."""
+    try:
+        reader = _reader(code)
+    except (SyntaxError, ValueError):
+        return None
+    if line is not None and (number := reader.line_running(line)):
+        return number
+    found = reader.git_skip()
+    return found[0].lineno if found else None
 
 
 def stays_here(code: str) -> bool:
@@ -851,7 +865,7 @@ class _Reader(_Values, _ReadCalls, _Targets, _Commands):
             return None
         return reads if is_the_guard_hook(path) else None
 
-    def git_skip(self) -> str | None:
+    def git_skip(self) -> tuple[ast.Call, str] | None:
         # each call that runs a command -> what else is handed to it, where lambdas stand between
         handed: dict[ast.Call, list[ast.AST]] = {call: [] for call in self._calls if self._runs_command(call)}
         for found in run_values.runs_by_value(self._tree, self._runs_command):
@@ -868,9 +882,9 @@ class _Reader(_Values, _ReadCalls, _Targets, _Commands):
             if not any(GIT_WORD.search(text) for text in strings):
                 continue
             if found := next((m.group(0) for text in strings if (m := GIT_SKIP.search(text))), None):
-                return found
+                return call, found
             if program_wide:
-                return program_wide
+                return call, program_wide
         return None
 
     def files_run_of(self, named: set[str]) -> list[str]:
@@ -920,14 +934,22 @@ class _Reader(_Values, _ReadCalls, _Targets, _Commands):
         return None
 
     def commands_run(self) -> list[str]:
-        lines: list[str] = []
-        for call in self._calls:
-            name = self._dotted(call.func)
-            if name and RUNS_COMMAND.fullmatch(name):
-                lines += self._lines_run(name, call)
-            elif name in _RUNS_A_FILE:
-                lines += self._lines_of_a_file(name, call)
-        return [" ".join([*self._given_pythonpath, line]) for line in (*lines, *self._hook_runs())]
+        lines = [line for call in self._calls for line in self._lines_of(call)]
+        return self._with_pythonpath([*lines, *self._hook_runs()])
+
+    def line_running(self, line: str) -> int | None:
+        """The line of the first call that runs the command line `line`, or None."""
+        return next((call.lineno for call in self._calls
+                     if line in self._with_pythonpath(self._lines_of(call))), None)
+
+    def _lines_of(self, call: ast.Call) -> list[str]:
+        name = self._dotted(call.func)
+        if name and RUNS_COMMAND.fullmatch(name):
+            return self._lines_run(name, call)
+        return self._lines_of_a_file(name, call) if name in _RUNS_A_FILE else []
+
+    def _with_pythonpath(self, lines: list[str]) -> list[str]:
+        return [" ".join([*self._given_pythonpath, line]) for line in lines]
 
     def _hook_runs(self) -> list[str]:
         """The command line that starts the hook for each question put to it. A question writes no file it names, but
