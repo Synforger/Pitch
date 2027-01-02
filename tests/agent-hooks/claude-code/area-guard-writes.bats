@@ -1844,3 +1844,16 @@ each_in() {
     each_in "${PERSONAL}" denied "zsh ${work}/s.sh"
     each_in "${PERSONAL}" passed "bash ${work}/s.sh"
 }
+
+@test "area-guard: words a module splits at a space it names are the command it runs" {
+    local body
+    for body in 'subprocess.run("cp -R build/. scripts".split(" "))' \
+        'subprocess.run("cp -R build/. scripts".split(sep=" "))'; do
+        module_code "${body}"
+        bash_in "${H}" "python3 w.py && python3 -m scripts.ci.ok"
+        denied || { echo "passed: ${body}"; return 1; }
+    done
+    module_code 'subprocess.run("flake8 scripts".split(" "))'
+    bash_in "${H}" "python3 -m scripts.ci.lint && python3 -m scripts.ci.ok"
+    passed || { echo "held: ${output}"; return 1; }
+}
