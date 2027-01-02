@@ -2344,7 +2344,7 @@ step earlier, before each tool call, from the same `areas.txt`:
     the grant, the installed hooks, the trust in a repository's own hooks (`guard.localHooks`,
     `guard.hookOwners`), and a service's sign-in. A refusal tells the session to give that tab a task in
     Deck (`tabs deck add task "<title>" --assignee <the guard's tier> --needed-by <its own task> …`); the
-    tier is read from `guard-owners.txt`.
+    tier is read from `guard-owners.txt`, a folder that is there first.
   - *A tier set aside or closed* (`tier-archive.sh`, `tabs tier-close`, `tabs tier-reopen`) is no such
     change: a session runs it whether or not the operator has typed there, and it takes no grant for the
     tier's `boundary.txt` it moves. The guard still judges a move made by hand (`mv` of a tier) by the key of

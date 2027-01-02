@@ -183,6 +183,18 @@ owners() { printf '%s\n' "$@" > "${GUARD_CONFIG_DIR}/guard-owners.txt"; }
     [[ "${output}" == *'--assignee agent-a:tiers/guard --needed-by'* ]] || { echo "${output}"; return 1; }
 }
 
+@test "owner: a refusal names a tier that is there ahead of a line for one that is not yet" {
+    export AGENT_PLATFORM_ROOT="${H}/platform"
+    local owner="${AGENT_PLATFORM_ROOT}/agents/agent-a/tiers/guard"
+    mkdir -p "${owner}" "${H}/tabs/other"
+    owners "${owner}" "${AGENT_PLATFORM_ROOT}/agents/agent-a/tiers/early"
+    export GUARD_WORK_FOLDER="${H}/tabs/other"
+    said "fix the guard"
+    bash_in "${H}" "rm -rf ~/.git-hooks"
+    denied
+    [[ "${output}" == *'--assignee agent-a:tiers/guard --needed-by'* ]] || { echo "${output}"; return 1; }
+}
+
 @test "owner: what is the operator's own to do by hand is refused to an owner too" {
     local owner="${H}/tabs/guard"
     mkdir -p "${owner}"
