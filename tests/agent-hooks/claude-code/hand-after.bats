@@ -1500,7 +1500,8 @@ spelled_call() {
     printf 'keep\n' > "${ACME}/repo/kept.txt"
     git -C "${ACME}/repo" add kept.txt
     git -C "${ACME}/repo" -c user.name=t -c user.email=t@example.invalid -c core.hooksPath=/dev/null commit -qm one
-    SESSION=s3 spelled_call "${OUT}" "P=\$(echo ${ACME}/repo/kept.txt); rm \"\$P\""
+    # what `command` runs is not read before the call; a plain `echo` is, and the removal is refused there
+    SESSION=s3 spelled_call "${OUT}" "P=\$(command echo ${ACME}/repo/kept.txt); rm \"\$P\""
     reported
     [[ "${output}" == *"[removed] ${ACME}/repo/kept.txt"* ]]
 }

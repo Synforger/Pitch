@@ -5,6 +5,7 @@ names = ["awk", "gawk", "mawk", "nawk"]
 [[code]]
 program_operand = true
 program_options = ["-e", "--source"]      # each hands it code, and no operand is then the program
+program_assigns = ["-v", "--assign"]      # `name=value`: a value the code may hand a shell as it stands
 shell_calls = "\\bsystem\\b|(?<!\\|)\\|(?!\\|)"      # `system()`, `|`, `|&`; `||` is no pipe
 
 [[code]]
@@ -13,5 +14,5 @@ sends_in_code = true
 [[code_file]]
 kind = "awk"
 file_options = ["-f", "--file", "-E", "--exec"]
-options_with_value = ["-F", "-v", "--assign", "--field-separator"]
+options_with_value = ["-F", "-v", "--assign", "--field-separator", "-i", "--include", "-l", "--load"]
 read_as = "awk"

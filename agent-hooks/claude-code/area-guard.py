@@ -4234,9 +4234,9 @@ def may_take_away(command: str, cwd: str) -> list[Path]:
 
 
 @functools.lru_cache(maxsize=None)
-def run_through(line: str, written: str, fed: tuple[tuple[str, str], ...]) -> tuple[list, list] | None:
+def run_through(line: str, written: str, fed: tuple[tuple[str, str], ...], whole: bool) -> tuple[list, list] | None:
     """opened_loops.gone_round of a line as read_steps cuts it, made once a call however many readings ask."""
-    return opened_loops.gone_round(read_steps(line, written=written), fed)
+    return opened_loops.gone_round(read_steps(line, written=written), fed, whole=whole)
 
 
 def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, distribution_code: bool,
@@ -4247,7 +4247,11 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                 ) -> tuple[tuple[Path, ...], tuple[Path, ...], tuple[FolderOrder, ...]]:
     """What named_with_folders gives, and with `reached` also what the command reaches that those paths do not say,
     put into it (named_with_links). Not cached: the two callers are."""
-    written_line = spell_home(in_run_order(command))
+    # what the second reading writes out that the first leaves as written: a value a substitution spells, the words
+    # `set` gives, a slice of an array
+    spelled = command if certain else shell_assignments.spelled_out(command)
+    values_differ = not certain and (spelled != command or shell_assignments.gives_words(command))
+    written_line = spell_home(in_run_order(spelled if again else command))
     fresh_temporary = fresh_temporary and not re.search(r"\bTMPDIR\b", command)
     follow = reached is not None and reached.unread is not None
     if fresh_temporary:
@@ -4255,7 +4259,7 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
         written_line = UNQUOTED_MKTEMP.sub(r'\1"\2"', written_line)
     line, fed = split_heredocs(written_line)
     commands = read_steps(line, written=written_line)
-    run_on = None if certain else run_through(line, written_line, tuple(fed))
+    run_on = None if certain else run_through(line, written_line, tuple(fed), values_differ)
     if again and run_on:
         commands, fed = run_on
     # The words of the line with a `$` their own shell takes as a letter, by how they read once split.
@@ -4271,6 +4275,7 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
     found: tuple[list[Path], list[Path], list[FolderOrder]] = ([], [], [])
     standing = Standing(cwd, whole=command)
     held = HeldValues(commands, written_line, fed)
+    held.follows = again
     values = held.values
     links = line_links.LineLinks(led_by)
     made_links: list[tuple[str, str]] = []  # the links of the command being read, for the commands after it
@@ -4796,7 +4801,7 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
             elif lost and not os.path.isabs(left) and name not in ("-", "/dev/null"):
                 reached.unread.append((os.path.join(lost[0], left), True))
     names = distinct(spelled(written) + found[0]), distinct(spelled(removed) + found[1]), distinct(ordered + found[2])
-    if again or not run_on:
+    if again or not (run_on or values_differ):
         return names
     # the second reading only adds: what the line as it stands names is named whatever this one makes of it
     more = _names_read(command, cwd, depth, deployed_code=deployed_code, distribution_code=distribution_code,
@@ -4806,22 +4811,24 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
     return tuple(distinct([*first, *second]) for first, second in zip(names, more))
 
 
+def calls_a_shell(program: str, code: str) -> bool:
+    """Whether code of an interpreter other than Python hands a command to a shell: by the `shell_calls` of its
+    program table row, for `awk` a pipe too."""
+    if code_options.takes_program(program):
+        return code_options.calls_shell(program, code)
+    runs = registry.regex(calls.language_of(program) or "", "code", "shell_calls")
+    return bool(runs and runs.search(code))
+
+
 def code_command_lines(program: str, code: str) -> list[str]:
     """The command lines code of an interpreter hands to a shell: for Python those its calls that run
     a command run (`os.system("…")`, `shell=True`, `["sh", "-c", "…"]`); for another language that
     calls a shell (the `shell_calls` of its program table row), every whole string of the code, since which
     one reaches the shell is not read."""
-    kind = calls.language_of(program)
-    if kind == "python":
+    if calls.language_of(program) == "python":
         return code_writes.python.commands_run(code)
-    # The calls in another language's code that hand a string to a shell to run; Python's are read with its
-    # syntax (code_writes.python.commands_run).
-    if code_options.takes_program(program):     # `awk`: a pipe hands a command to a shell too
-        shells = code_options.calls_shell(program, code)
-    else:
-        runs = registry.regex(kind or "", "code", "shell_calls")
-        shells = bool(runs and runs.search(code))
-    return [text for text, whole in literals(code) if whole] if shells else []
+    # Python's are read with its syntax (code_writes.python.commands_run).
+    return [text for text, whole in literals(code) if whole] if calls_a_shell(program, code) else []
 
 
 def fed_files(steps: list[Step], at: int, here: str) -> list[str]:
@@ -10540,6 +10547,46 @@ def handed_code(command: str, cwd: str, *, own_only: bool = False) -> list[tuple
     return found
 
 
+def handed_code_within(command: str, cwd: str) -> list[tuple[str, str, str]]:
+    """handed_code of the line and of each line it hands to a shell (lines_handed_to_shells): the code of an
+    interpreter started inside a shell's `-c` string is handed by that line, not by this one."""
+    found = handed_code(command, cwd)
+    for line, _ in itertools.islice(lines_handed_to_shells(command), 1, None):
+        found += [each for each in handed_code(line, cwd) if each not in found]
+    return found
+
+
+def lines_judged_for_the_guards(program: str, code: str) -> list[str]:
+    """The strings of code that calls a shell which are judged one by one, as typed commands, for switching the guards
+    off or around: for `awk` its command lines; for another language but Python each string of more than one word,
+    one with a value filled in (`$ENV{HOME}`, `${dir}`) among them."""
+    if code_options.takes_program(program):
+        return code_command_lines(program, code)
+    if calls.language_of(program) == "python" or not calls_a_shell(program, code):
+        return []
+    # a `#{…}` Ruby fills in would begin a comment in a shell: it stands as a value not told
+    return list(dict.fromkeys(FILLED_BY_RUBY.sub("${_}", text) for text, _ in literals(code) if len(text.split()) > 1))
+
+
+#: What Ruby fills into a string as it runs.
+FILLED_BY_RUBY = re.compile(r"#\{[^{}]*\}")
+
+
+def values_handed_to_code(command: str, cwd: str) -> list[str]:
+    """The values `-v` hands a program of `awk` that calls a shell, which it may run as they stand (`system(c)`)."""
+    found = []
+    for words in calls_handed(command):
+        tool = os.path.basename(words[0])
+        if not code_options.takes_program(tool) or not (values := code_options.assigned_values(tool, words[1:])):
+            continue
+        shells = bool(code_options.code_words(tool, words[1:]))
+        if not shells and (file := code_options.program_file(tool, words[1:])):
+            held = calls.texts.disk_text(calls.texts.resolved(file[0], cwd))
+            shells = held is not None and code_options.calls_shell(tool, held)
+        found += values if shells else []
+    return list(dict.fromkeys(found))
+
+
 def runs_text(words: list[str], head: list[str]) -> bool:
     """Whether a command may run text: a shell, an interpreter, a file run by its path (`./s.sh`, one a
     heredoc may have just written), or a program that may turn text it is fed into commands or their words
@@ -11260,9 +11307,9 @@ def bypass(command: str, cwd: str, areas, depth: int = 0,
         lines = "\n".join(line for line in code.splitlines() if not line.lstrip().startswith("#"))
         if SHELL_CODE.fullmatch(program) and (reason := bypass(lines, here, areas, depth + 1, outermost, given, swapped)):
             return reason
-    for program, code, here in handed_code(command, cwd) if depth < NESTED else []:
-        # what `awk` hands a shell is judged as typed commands, as what Python runs is
-        for line in code_command_lines(program, code) if code_options.takes_program(program) else []:
+    for program, code, here in handed_code_within(command, cwd) if depth < NESTED else []:
+        # what other code may hand a shell is judged as typed commands, as what Python runs is
+        for line in lines_judged_for_the_guards(program, code):
             if reason := bypass(line, here, areas, depth + 1, outermost, given, swapped):
                 return reason._replace(reason=f"{reason.reason}, in a command the {program} code runs")
         if calls.language_of(program) == "python":
@@ -11277,6 +11324,9 @@ def bypass(command: str, cwd: str, areas, depth: int = 0,
                 named := (m[0] if (m := CODE_GIT_BYPASS.search(code)) else guard_key_in_code(code))):
             return Refused(f"{program} code that runs git with {named} (only Python's commands are read)",
                            operators=True)
+    for value in values_handed_to_code(command, cwd) if depth < NESTED else []:
+        if reason := bypass(value, cwd, areas, depth + 1, outermost, given, swapped):
+            return reason._replace(reason=f"{reason.reason}, in a value handed to code that calls a shell")
     if reason := made_or_contained_send(command, cwd, areas, depth, outermost, given, swapped):
         return reason
     if reason := swapped_send(command, around, cwd):
