@@ -861,9 +861,8 @@ class _Reader(_Values, _ReadCalls, _Targets, _Commands):
     def git_skip(self) -> tuple[ast.Call, str] | None:
         # each call that runs a command -> what else is handed to it, where lambdas stand between
         handed: dict[ast.Call, list[ast.AST]] = {call: [] for call in self._calls if self._runs_command(call)}
-        for found in run_values.runs_by_value(self._tree, self._runs_command):
-            handed.setdefault(found.call, []).extend(
-                [*found.within, *(value for group in found.bound for _, value in group)])
+        for call, reached in run_values.reached_by_value(self._tree, self._runs_command):
+            handed.setdefault(call, []).extend(reached)
         if not handed:
             return None
         program_wide = self._environment_settings()

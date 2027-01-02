@@ -12,8 +12,10 @@ read; nothing is taken for a run because it cannot be told.
 from __future__ import annotations
 
 import ast
+import functools
+import itertools
 import re
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Hashable, Iterator
 from typing import NamedTuple
 
 from syntax_trees import walked, walked_of
@@ -28,8 +30,15 @@ GOT_FROM = {"subprocess": "subprocess.run", "os": "os.system", "pty": "pty.spawn
 GIVE_ONE = frozenset({"get", "pop", "setdefault"})
 #: How many names, containers and calls are followed to reach a runner.
 MAX_DEPTH = 8
+#: How many runs through a value one code is read for: what a call hands on is paired with everything else it is handed,
+#: so a long file that hands its own functions round has millions. The most a file of the standard library has is 506.
+MOST_RUNS = 2000
 #: A function the code writes: one whose body may call a runner with what it is handed.
 Function = ast.Lambda | ast.FunctionDef | ast.AsyncFunctionDef
+#: The forms of code a runner is looked for in, and those what a container holds is.
+MAY_BE_A_RUNNER = (ast.Name | ast.Attribute | ast.Subscript | ast.IfExp | ast.BoolOp | ast.NamedExpr | ast.Call
+                   | Function)
+MAY_HOLD = ast.Name | ast.Attribute | ast.List | ast.Tuple | ast.Set | ast.Dict | ast.Call
 
 
 class Held(NamedTuple):
@@ -73,25 +82,65 @@ def class_gives(node: ast.ClassDef) -> Iterator[tuple[str, ast.expr]]:
                     yield target.id, item.value
 
 
-def runs_by_value(tree: ast.Module, read: Callable[[ast.Call], bool]) -> Iterator[ValueRun]:
-    """The runs of `tree` through a value, for each call the reader does not already `read` as a run."""
-    modules = _imported(tree)
-    if not _lets_a_runner_go(tree, modules):
+def runs_by_value(tree: ast.Module, read: Callable[[ast.Call], bool]) -> tuple[list[ValueRun], bool]:
+    """The runs of `tree` through a value, for each call the reader does not already `read` as a run, and whether
+    these are all of them (MOST_RUNS)."""
+    values = _values_let_go(tree)
+    if values is None:
+        return [], True
+    found = (run for call in values.calls for run in itertools.chain(
+        () if read(call) else _called(values, call),
+        (_run_of(call, held, [words], []) for runners, others in _handed_on(values, call)
+         for held in runners for other in others for words in (other, *values.elements(other)))))
+    runs = list(itertools.islice(found, MOST_RUNS))
+    return runs, next(found, None) is None
+
+
+def reached_by_value(tree: ast.Module, read: Callable[[ast.Call], bool]) -> Iterator[tuple[ast.Call, list[ast.AST]]]:
+    """(call, what else of the code reaches the command it runs) for each call of runs_by_value: the calls of the
+    functions between and what their parameters hold, put together for a call and not one list for each run."""
+    values = _values_let_go(tree)
+    if values is None:
         return
-    values = _Values(tree, modules)
     for call in values.calls:
-        if not read(call):
-            for held in values.held(call.func):
-                if not _called_by_its_name(call, held):
-                    yield _run_of(call, held, call.args, call.keywords)
-        if values.dotted(call.func) == "functools.partial":      # it runs nothing until the value it gives is called
-            continue
-        handed = [*call.args, *(keyword.value for keyword in call.keywords)]
-        for at, value in enumerate(handed):
-            for held in values.held(value):
-                for other in [*handed[:at], *handed[at + 1:]]:
-                    for words in (other, *values.elements(other)):
-                        yield _run_of(call, held, [words], [])
+        for run in () if read(call) else _called(values, call):
+            yield call, _between(run)
+        for runners, others in _handed_on(values, call):
+            through = [_run_of(call, held, others[:1], []) for held in runners]
+            reached = [node for run in through for node in _between(run)]
+            if any(run.within for run in through):
+                reached += [words for other in others for words in (other, *values.elements(other))]
+            yield call, reached
+
+
+def _between(run: ValueRun) -> list[ast.AST]:
+    return [*run.within, *(value for group in run.bound for _, value in group)]
+
+
+@functools.lru_cache(maxsize=4)
+def _values_let_go(tree: ast.Module) -> _Values | None:
+    """What the values of `tree` are, None where none of them can be a runner. Kept: one code is asked of by both
+    readers, and by each more than once."""
+    modules = _imported(tree)
+    return _Values(tree, modules) if _lets_a_runner_go(tree, modules) else None
+
+
+def _called(values: _Values, call: ast.Call) -> Iterator[ValueRun]:
+    """The runs `call` makes as a call of a value."""
+    for held in values.held(call.func):
+        if not _called_by_its_name(call, held):
+            yield _run_of(call, held, call.args, call.keywords)
+
+
+def _handed_on(values: _Values, call: ast.Call) -> Iterator[tuple[list[Held], list[ast.expr]]]:
+    """(the runners it may be, what else `call` is handed) for each value `call` is handed that may be one."""
+    if values.dotted(call.func) == "functools.partial":      # it runs nothing until the value it gives is called
+        return
+    handed = [*call.args, *(keyword.value for keyword in call.keywords)]
+    for at, value in enumerate(handed):
+        others = [*handed[:at], *handed[at + 1:]]
+        if others and (runners := values.held(value)):
+            yield runners, others
 
 
 def _called_by_its_name(call: ast.Call, held: Held) -> bool:
@@ -263,8 +312,11 @@ class _Values:
             if isinstance(call.func, (ast.Name, ast.Attribute)):
                 name = call.func.id if isinstance(call.func, ast.Name) else call.func.attr
                 self._sites.setdefault(name, []).append(call)
-        self._found: dict[ast.AST, tuple[int, list[Held]]] = {}          # with the depth each was read at
-        self._elements: dict[ast.AST, tuple[int, list[ast.expr]]] = {}
+        # by what is read and the depth it is read at: what is read from deeper follows less, and is another answer
+        self._found: dict[tuple[Hashable, int], list[Held]] = {}
+        self._elements: dict[tuple[Hashable, int], list[ast.expr]] = {}
+        self._values: dict[tuple[Hashable, int], list[ast.AST]] = {}
+        self._handing: dict[int, tuple[ast.arguments, list[ast.Call]]] = {}
 
     def _bind(self, node: ast.AST, methods: set[int]) -> None:
         if isinstance(node, Function):
@@ -333,15 +385,23 @@ class _Values:
                     continue
             return ".".join([root or node.id, *reversed(parts)])
 
+    def _read_as(self, node: ast.AST) -> Hashable:
+        """What `node` is read by: a name and an attribute by how they are written, the same wherever they stand (a
+        common name of a long file stands in hundreds of places and is given thousands of values), all else itself."""
+        if isinstance(node, ast.Name):
+            return ast.Name, node.id
+        if isinstance(node, ast.Attribute):
+            return ast.Attribute, node.attr, self.dotted(node)
+        return node
+
     def held(self, node: ast.AST, depth: int = 0) -> list[Held]:
-        """The runners `node` may be."""
-        if depth > MAX_DEPTH:
+        """The runners `node` may be. Each step is read one deeper, so a value made of itself comes to an end."""
+        if depth > MAX_DEPTH or not isinstance(node, MAY_BE_A_RUNNER):
             return []
-        known = self._found.get(node)
-        if known is None or depth < known[0]:       # read from deeper, less of it was followed
-            self._found[node] = (depth, [])     # a value that is made of itself adds nothing
-            known = self._found[node] = (depth, list(dict.fromkeys(self._held(node, depth + 1))))
-        return known[1]
+        at = self._read_as(node), depth
+        if at not in self._found:
+            self._found[at] = list(dict.fromkeys(self._held(node, depth + 1)))
+        return self._found[at]
 
     def _held(self, node: ast.AST, depth: int) -> Iterator[Held]:
         if isinstance(node, (ast.Name, ast.Attribute)):
@@ -366,12 +426,15 @@ class _Values:
     def _run_inside(self, function: Function, depth: int) -> Iterator[Held]:
         """The runners a function of the code is: those its body hands what it is handed. A call of the body handed
         none of that runs what is written there, which is read where it stands."""
-        parameters = _without_self(function.args) if id(function) in self._method_ids else function.args
-        names = _own_names(function)
-        for call in _calls_in(function):
-            if _takes(call, names):
-                for held in self.held(call.func, depth):
-                    yield Held(held.name, inside=Inside(function, parameters, call, held))
+        if id(function) not in self._handing:
+            names = _own_names(function)
+            self._handing[id(function)] = (
+                _without_self(function.args) if id(function) in self._method_ids else function.args,
+                [call for call in _calls_in(function) if _takes(call, names)])
+        parameters, calls = self._handing[id(function)]
+        for call in calls:
+            for held in self.held(call.func, depth):
+                yield Held(held.name, inside=Inside(function, parameters, call, held))
 
     def _given_by(self, call: ast.Call, depth: int) -> Iterator[Held]:
         """The runners what `call` gives may be."""
@@ -396,13 +459,21 @@ class _Values:
 
     def elements(self, node: ast.AST, depth: int = 0) -> list[ast.expr]:
         """What a container `node` is written to hold."""
-        if depth > MAX_DEPTH:
+        if depth > MAX_DEPTH or not isinstance(node, MAY_HOLD):
             return []
-        known = self._elements.get(node)
-        if known is None or depth < known[0]:
-            self._elements[node] = (depth, [])      # a container that is taken from itself adds nothing
-            known = self._elements[node] = (depth, list(dict.fromkeys(self._written_in(node, depth + 1))))
-        return known[1]
+        at = self._read_as(node), depth
+        if at not in self._elements:
+            self._elements[at] = self._each_once(self._written_in(node, depth + 1))
+        return self._elements[at]
+
+    def _each_once(self, nodes: Iterator[ast.AST]) -> list[ast.AST]:
+        """`nodes` without those that say the same as one before them. An attribute of what has no name
+        (`f().path`, `g().path`) holds the same runners as another so called, and is still another word."""
+        once: dict[Hashable, ast.AST] = {}
+        for node in nodes:
+            unnamed = isinstance(node, ast.Attribute) and self.dotted(node) is None
+            once.setdefault(node if unnamed else self._read_as(node), node)
+        return list(once.values())
 
     def _written_in(self, node: ast.AST, depth: int) -> Iterator[ast.expr]:
         if isinstance(node, (ast.List, ast.Tuple, ast.Set)):
@@ -417,8 +488,14 @@ class _Values:
             for value in self._values_of(node, depth):
                 yield from self.elements(value, depth)
 
-    def _values_of(self, node: ast.Name | ast.Attribute, depth: int) -> Iterator[ast.AST]:
+    def _values_of(self, node: ast.Name | ast.Attribute, depth: int) -> list[ast.AST]:
         """What a name or an attribute is given: assigned, taken by a loop, or handed to a parameter of the name."""
+        at = self._read_as(node), depth
+        if at not in self._values:
+            self._values[at] = self._each_once(self._given_to(node, depth))
+        return self._values[at]
+
+    def _given_to(self, node: ast.Name | ast.Attribute, depth: int) -> Iterator[ast.AST]:
         if isinstance(node, ast.Attribute):
             yield from self._attributes.get(node.attr, [])
             if not (self.dotted(node) or "").startswith(tuple(f"{module}." for module in self._modules.values())):
