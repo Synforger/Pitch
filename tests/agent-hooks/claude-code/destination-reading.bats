@@ -391,3 +391,39 @@ PY
     places "curl -s -d x \"http://{fine,blocked}.example/\$(date +%s)\""
     [ "${lines[0]}" = "host:blocked.example host:fine.example" ]
 }
+
+@test "destination reading: twice the line and the names takes about twice as long to say which names it writes" {
+    cat > "${BATS_TEST_TMPDIR}/grown.py" <<'PY'
+import sys, time
+
+root = sys.argv[1]
+sys.path[:0] = [root + "/agent-hooks/claude-code", root + "/_common"]
+import destination_words as words
+
+# each name is answered for the line it is asked of, and for no other
+for line, written, taken in (("a=1; b+=2", {"a", "b"}, set()), ("read -r a b", set(), {"a", "b"}),
+                             ("for a in x; do :; done; c-a=1", set(), {"a"}), ("printf -v\na x; y; a", set(), {"a"}),
+                             ("echo a read; b", set(), set())):
+    assert {name for name in "abc" if words._set_at(line, name)} == written, line
+    assert {name for name in "abc" if words._rebound(line, name)} == taken, line
+
+
+def seconds(count):
+    written = "".join(f"V{n}=value{n}; " for n in range(count))
+    took = []
+    for turn in range(3):
+        line = f"{written}#{turn}"      # a line not read before
+        began = time.process_time()
+        for n in range(count):
+            assert words._set_at(line, f"V{n}") == 1 and not words._rebound(line, f"V{n}")
+        took.append(time.process_time() - began)
+    return min(took)
+
+
+once, twice = seconds(1000), seconds(2000)
+print(once, twice)
+assert twice < 3 * once
+PY
+    run python3 -B "${BATS_TEST_TMPDIR}/grown.py" "${GUARD_ROOT}"
+    [ "${status}" -eq 0 ] || { echo "${output}"; return 1; }
+}
