@@ -131,6 +131,7 @@ def written_at(path: str, depth: int, line: Line | None, read: Callable[[Path], 
         return []
     writes = line.writes
     texts = [each for key, held in writes.texts.items() if _same_place(key, path) for each in held]
+    texts += _python_written(path, line)
     for key, held in writes.copies.items():
         below = _below(key, path) if depth else None
         if below is None or below and key in through:
@@ -142,6 +143,28 @@ def written_at(path: str, depth: int, line: Line | None, read: Callable[[Path], 
                                         *written_at(source, depth - 1, line, read, through | {key} if below else through))
                       if each is not None]
     return texts
+
+
+def _python_written(path: str, line: Line) -> list[str]:
+    """What the Python code the line starts puts at a real path (code_writes.python_texts)."""
+    found: list[str] = []
+    for here, puts in line.python_puts:
+        names = [name for name in puts.texts if _names(name, here, path)]
+        if not names and not (puts.unsettled and any(_names(name, here, path) for name in puts.named)):
+            continue
+        import code_writes.python_texts
+        found += code_writes.python_texts.to_read(puts, names, disk_text(Path(path)), path.endswith(".py"))
+    return found
+
+
+def _names(name: str, here: str, path: str) -> bool:
+    """Whether a string of a code that runs in `here` names the file at a real path."""
+    # the last part first: a code holds many strings, and each key asks the disk
+    if "\0" in name or "\n" in name or os.path.basename(name).casefold() != os.path.basename(path).casefold():
+        return False
+    # a word whose folder a variable gives (`"$S/m.sh"`) reaches the code as it is spelled: the file of that last
+    # part, wherever the variable points, is taken for it
+    return "$" in os.path.dirname(name) or any(_same_place(key, path) for key in _keys(name, here))
 
 
 def _below(written: str, run: str) -> tuple[str, ...] | None:

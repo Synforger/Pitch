@@ -328,6 +328,21 @@ go(sys.argv[2:])'; do
     bash_in "${PERSONAL}" "git config --get guard.localHooks"; passed
 }
 
+@test "area-guard: a guard key a loop hands git config is refused, and one it only reads passes" {
+    local command
+    for command in 'for k in guard.scope; do git config "$k" exempt; done' \
+                   'for k in user.name core.hooksPath; do git config ${k} /dev/null; done' \
+                   "bash -c 'for k in guard.scope; do git config \$k exempt; done'"; do
+        bash_in "${PERSONAL}" "${command}"
+        denied || { echo "not refused: ${command}"; return 1; }
+    done
+    for command in 'for k in guard.scope core.hooksPath; do git config --get "$k"; done' \
+                   'for k in user.name user.email; do git config "$k" someone; done'; do
+        bash_in "${PERSONAL}" "${command}"
+        passed || { echo "refused: ${command}: ${output}"; return 1; }
+    done
+}
+
 @test "area-guard: reading a guard key passes, however it is spelled" {
     for command in "git config core.hooksPath" "git config --global core.hooksPath" \
                    "git config get core.hooksPath" "git config --show-origin guard.scope" \
