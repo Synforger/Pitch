@@ -1191,7 +1191,8 @@ rewrite() {
 
 @test "force-push hook: a deletion of a default branch passes in a repository without order" {
     mk_repo synforger
-    run_pre_push "(delete) ${ZERO_SHA} refs/heads/main $(git rev-parse HEAD)"
+    # past the protected-branch rule, which refuses it in every repository
+    GUARD_ALLOW_PROTECTED_PUSH=1 run_pre_push "(delete) ${ZERO_SHA} refs/heads/main $(git rev-parse HEAD)"
     [ "$status" -eq 0 ]
 }
 
