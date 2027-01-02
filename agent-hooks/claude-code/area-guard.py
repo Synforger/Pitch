@@ -190,7 +190,7 @@ import refusal_hints  # noqa: E402
 import remote_runs  # noqa: E402
 import line_links  # noqa: E402
 import relative_links  # noqa: E402
-from path_forms import holds, holds_as_written, holds_below, line_holds, resolved  # noqa: E402
+from path_forms import holds, holds_as_written, holds_below, line_holds, remembering, resolved  # noqa: E402
 import boundary_keys  # noqa: E402
 import carried_text  # noqa: E402
 import container_commands  # noqa: E402
@@ -12293,11 +12293,13 @@ def judged_again_too(variable: str, asks: Callable[[], bool]) -> Callable[[Calla
 
 def forgetting_answers(judge: Callable[[], int]) -> Callable[[], int]:
     """`judge`, with what it kept of its askings (ANSWERS) dropped as it returns: the call it judged may change
-    them, as one that makes a repository does."""
+    them, as one that makes a repository does. A judgement of a call also asks once where a path leads
+    (path_forms.remembering); a command of the guard's own (`ask`, the children) asks each time."""
     @functools.wraps(judge)
     def forgetting() -> int:
         try:
-            return judge()
+            with contextlib.nullcontext() if len(sys.argv) > 1 else remembering():
+                return judge()
         finally:
             ANSWERS.clear()
     return forgetting
