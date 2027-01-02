@@ -32,10 +32,14 @@ is run): there only the looks count that may list a file the commit holds, of wh
 
 A send that finds something to act on, in a look just made or one made before and not yet told, is stopped once and
 told it.
+
+Reading what a call sends and where it stands can cost seconds, so it is not read where the sheets alone show that the
+call waits for none of them and no finding is left for the conversation.
 """
 
 from __future__ import annotations
 
+import functools
 import os
 import time
 from collections.abc import Callable
@@ -69,7 +73,8 @@ def before(session: str, *, reading: bool, takes_out: Callable[[], bool], places
     since they were read). `reading`: the call is a reading tool's; `takes_out`: whether it sends, commits, pushes
     or hands on; `places`: what it reads, and for a send where it stands; `carried`: the files a call may carry where
     its words tell them all, else None; `marks`: the areas this session has read. The callables are asked only when a
-    look or a finding waits. `clear` says whether the carried files, checked here and now, are held for nothing
+    look of the session, a look of another that may be waited for, or a finding waits, and `places` only for the
+    look of another. `clear` says whether the carried files, checked here and now, are held for nothing
     (carried_check.py): the session's own looks are then not waited for."""
     if not after_queue.any_waiting():
         return None, False
@@ -81,21 +86,24 @@ def before(session: str, *, reading: bool, takes_out: Callable[[], bool], places
         if left := wait(front, end):
             return _refused(session, {name: sheet for name, sheet in after_queue.waiting_sheets() if name in left})
     sheets = after_queue.waiting_sheets()
-    # a finding left for another conversation costs this call no reading of what it sends
-    if not sheets:
+    carried, places = functools.cache(carried), functools.cache(places)
+    # a look this call waits for none of, and a finding left for another conversation, cost it no reading of its line
+    if _none_waited_for(sheets, session, carried, marks=marks):
         import after_found   # loaded where it is used: most calls find nothing left
         if not after_found.any_for(session):
             return None, waited
     sends = takes_out()
     files = carried() if sends else None
-    where = places() if files is None else []
+    # read before the wait is counted, so that the reading takes none of it
+    if files is None and any(sheet.get("session") != session and not _holds_nothing(sheet, marks) for _, sheet in sheets):
+        places()
     first = min(time.monotonic() + WAIT_S, end)
     # by the names of the session's own sheets that may list a carried file, what `clear` said of them
     cleared: dict[frozenset[str], bool] = {}
     # asked again once those are made: the check in front of a call, waited for, puts its sheet as it ends
     for _ in range(ROUNDS):
         if files is None:
-            wanted, brief = _matter(sheets, session, where, sends=sends, marks=marks)
+            wanted, brief = _matter(sheets, session, places, sends=sends, marks=marks)
         else:
             wanted, brief = _may_list(sheets, files, session=session), {}
             if own := {name: sheet for name, sheet in wanted.items() if sheet.get("session") == session}:
@@ -245,7 +253,22 @@ def _take_up_lost(session: str) -> None:
             after_queue.ensure_worker(sheet["env"])
 
 
-def _matter(sheets: list[tuple[str, dict]], session: str, places: list[Path], *, sends: bool,
+def _none_waited_for(sheets: list[tuple[str, dict]], session: str, carried: Callable[[], list[Path] | None], *,
+                     marks: set[str]) -> bool:
+    """Whether the call waits for none of these sheets, however what it sends or reads turns out."""
+    if any(sheet.get("session") == session or not _holds_nothing(sheet, marks) for _, sheet in sheets):
+        return False
+    # a call whose words tell every file it carries is held to the looks that may list one, whatever the caller read
+    return not sheets or (files := carried()) is None or not _may_list(sheets, files, session=session)
+
+
+def _holds_nothing(sheet: dict, marks: set[str]) -> bool:
+    """Whether a send or a read of a session that has read `marks` waits for no look of this sheet of another session:
+    it has no look to make, or one made with areas the caller has read."""
+    return not sheet.get("hand") or ((held := _marks_of(sheet)) is not None and held <= marks)
+
+
+def _matter(sheets: list[tuple[str, dict]], session: str, places: Callable[[], list[Path]], *, sends: bool,
             marks: set[str]) -> tuple[dict[str, dict], dict[str, dict]]:
     """(the waiting sheets this call depends on, by name; those it only waits a moment for)."""
     wanted, brief = {}, {}
@@ -254,14 +277,13 @@ def _matter(sheets: list[tuple[str, dict]], session: str, places: list[Path], *,
             if sends:
                 wanted[name] = sheet
             continue
-        hand = sheet.get("hand")
-        if not hand or ((held := _marks_of(sheet)) is not None and held <= marks):
+        if _holds_nothing(sheet, marks):
             continue
         if (reaches := _reaches(sheet)) is None:    # a record of what it goes on with does not read
             wanted[name] = sheet
             continue
         stands, since = reaches
-        met = [place for place in places if any(_meet(at, place) for at in stands)]
+        met = [place for place in places() if any(_meet(at, place) for at in stands)]
         if sends:
             if met:
                 wanted[name] = sheet

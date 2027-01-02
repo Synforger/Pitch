@@ -287,7 +287,7 @@ def waits() -> tuple[bool, bool]:
     sheets = after_queue.waiting_sheets()
     return (bool(after_settle._may_list(sheets, [other], session="s1")),
             # the send of another conversation: one of the sheet's own waits for all its sheets
-            bool(after_settle._matter(sheets, "s2", [other], sends=True, marks=set())[0]))
+            bool(after_settle._matter(sheets, "s2", lambda: [other], sends=True, marks=set())[0]))
 
 
 assert waits() == (False, False), ("whole", waits())
