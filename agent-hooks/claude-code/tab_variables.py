@@ -100,6 +100,8 @@ def _env_removes(leading: list[str]) -> str | None:
 def with_names(word: str, line: str, held: re.Pattern[str] = NAME_HELD) -> str:
     """`word` with each variable `line` (its quotes taken out) gives one of the names of `held` written as that name.
     Read off the text alone: a line that unsets through a variable leaves no value of it that is sure."""
+    if "$" not in word:     # most words: the whole line is not read again for each of them
+        return word
     for variable, name in held.findall(line):
         word = re.sub(rf"\$\{{{variable}\}}|\${variable}(?!\w)", name, word)
     return word
