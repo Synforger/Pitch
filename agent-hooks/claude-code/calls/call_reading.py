@@ -117,15 +117,15 @@ class CallReading:
 
     def stdin_code(self, own: Sequence[str] = ()) -> tuple[Source, ...]:
         """The code a program that is no shell reads on its standard input and is handed words with (`- <words>`):
-        `own`, what the command's heredocs and here-string feed it, or, with none and no file fed, what the line
-        feeds a program of that language (a pipe). A shell's, and a file that is fed, are in `sources`."""
+        `own`, what the command's heredocs and here-string feed it, or, with none, what the line feeds a program of
+        that language (a pipe). A shell's is in `sources`, and so is a file that is fed."""
         judged = line.current()
         run = program_runs.run_of(list(self._call.words), self._call.cwd, judged)
         if run is None or run[1] != program_runs.STDIN or run[0] == "shell":
             return ()
         kind, _, handed = run
         texts = list(own)
-        if not texts and judged is not None and not self._call.fed:
+        if not texts and judged is not None:
             texts = [text for program, text in judged.writes.fed if language_of(program) == kind]
         return self._line_held(kind, texts, handed, fed=True)
 
