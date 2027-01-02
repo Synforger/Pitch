@@ -2002,8 +2002,8 @@ step earlier, before each tool call, from the same `areas.txt`:
   credentials file, the platform's `secrets/`). The machine's and the operator's own sign-in is the
   operator's to change by hand: the machine's password, keychain, FileVault, disk passphrase, Touch ID
   and login window, Kerberos, ssh and gpg keys (`~/.ssh/`, `~/.gnupg/`, `authorized_keys`), the
-  operator's password manager (`op`, `~/.password-store/`), `~/Library/Keychains/` and
-  `/etc/kcpassword`. A service's login, token, key or secret (the rest above, and the platform's
+  operator's password manager (`op`, `~/.password-store/`), `~/Library/Keychains/`,
+  `/etc/kcpassword` and `gh auth setup-git`, which writes into the operator's own git settings. A service's login, token, key or secret (the rest above, and the platform's
   `secrets/`) is the guard's tab's. A command that only looks (`gh auth status`,
   `gh auth token`, `security find-generic-password`, `ssh-keygen -l`) passes. The command is read
   past what runs it (`sudo`, `env`, `xargs`), inside `bash -c`, `eval`, a command substitution
