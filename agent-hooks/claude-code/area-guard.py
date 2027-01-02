@@ -8591,8 +8591,8 @@ def _send_places(command: str, cwd: str, depth: int, given: tuple[tuple[str, str
         script = reading.on_disk
         if script is not None and SHELL_CODE.fullmatch(script.program):
             pass                        # the words run that file: they are not read as a command of their own
-        elif name in registry.names_with("code", shell_option="-c") and "-c" in args[:-1]:
-            inner(args[args.index("-c") + 1])
+        elif name in registry.names_with("code", shell_option="-c") and (typed := code_options.first_code(name, args)):
+            inner(typed[0])
         elif name == "git":
             repo, i, place = here, 0, lost
             unread_at = standing.unread_name        # as `place`, for the sends alone
@@ -10311,13 +10311,14 @@ def unanswered_programs(command: str, cwd: str, depth: int = 0) -> tuple[str, ..
             name, here = rest[0], standing.here
             language = calls.language_of(os.path.basename(name))
             sources = calls.read(Call(tuple(rest), here)).sources
-            if language == "shell" and "-c" in rest[1:-1]:
-                lines.append((for_shell(name, rest[rest.index("-c") + 1]), here))
+            if language == "shell" and (typed := code_options.first_code(os.path.basename(name), rest[1:])):
+                lines.append((typed[0], here))
             elif language == "shell" and here_string is not None:
                 lines.append((for_shell(name, here_string), here))
             elif not (name == "git" or name in HARMLESS_PROGRAMS
                       or sources and all(calls.language_of(each.program) in ("shell", "python") for each in sources)
-                      or language == "python" and ("-c" in rest[1:] or python_fed or here_string is not None)
+                      or language == "python" and (code_options.stands(os.path.basename(name), rest[1:])
+                                                   or python_fed or here_string is not None)
                       or name == "sed" and edits_only_documents(list(rest[1:]), here)):
                 unanswered.append(name)
         if ended_by == "(":
