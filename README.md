@@ -1541,9 +1541,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   a `{ }` or `( )` group or a loop that prints them, and from a here-string or a heredoc. What another program prints
   into it (`cat`, `ls`, `find`) is not read, nor what an `if` or a `case` piped on prints.
   So is a line git hands to a shell by words of its call, in the folder `-C` names: the one of `rebase -x`,
-  `difftool -x`, `filter-branch`'s filters, `bisect run`, `submodule foreach`, `--upload-pack`, `--receive-pack`,
-  `grep -O`, and of the settings and variables that name a program (`-c core.editor=…`, `-c alias.x=!…`,
-  `GIT_SEQUENCE_EDITOR=…`). A `-c` alias that names a subcommand is read as that subcommand.
+  `difftool -x`, `filter-branch`'s filters, `bisect run`, `submodule foreach`, `--upload-pack` (a clone's `-u`),
+  `--receive-pack`, `archive --exec`, `grep -O`, and of the settings and variables that name a program
+  (`-c core.editor=…`, `-c alias.x=!…`, `GIT_SEQUENCE_EDITOR=…`). A `-c` alias that names a subcommand is read as that subcommand.
   So is a command line code of another language hands to a shell: the ones
   Python's calls that run a command run (`os.system("…")`, `shell=True`,
   `["sh", "-c", "…"]`), and every whole string of Node, Ruby, Perl, PHP or
