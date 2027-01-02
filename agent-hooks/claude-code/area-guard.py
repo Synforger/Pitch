@@ -8555,7 +8555,10 @@ def _send_places(command: str, cwd: str, depth: int, given: tuple[tuple[str, str
             for reason in reaching:
                 new.add_outside(reason)
             if lost and (sends or calls_of_git):
-                new.add_outside(f"git in a folder only known as it runs ({lost})")
+                unplaced = f"git in a folder only known as it runs ({lost})"
+                for reason in [unplaced] * bool(sends) + [new_repositories.with_kind(unplaced, sub, rest)
+                                                          for _, sub, rest, _ in calls_of_git]:
+                    new.add_outside(reason)
             stood = lost or standing.unread_name        # the word that leaves where the sends go from untold
             found.extend([] if stood else sends)
             unread.extend([stood] * len(sends) if stood else [])
@@ -8659,7 +8662,8 @@ def _send_places(command: str, cwd: str, depth: int, given: tuple[tuple[str, str
                                   (*settings, *sorted(under), *told)))
                 new.add_call((repo, *git_dirs), settings, sub, rest)
             elif sub:
-                new.add_outside(f"git {sub} in a folder only known as it runs ({place})")
+                new.add_outside(new_repositories.with_kind(
+                    f"git {sub} in a folder only known as it runs ({place})", sub, rest))
             if sub in ("commit", "push") and hooks_off:
                 skipping.append(hooks_off)
             if sub == "push" and untold:
@@ -10845,6 +10849,51 @@ def skip_texts(command: str) -> list[str]:
 HIDDEN_SEND = "a send that a text the line hands on makes"
 
 
+#: A variable of a line given the name of a variable the guards hold (`n=HUSKY; export $n=0`): one that switches them
+#: off or moves their settings (skip_variables.NAMES), or swaps what a send runs (send_program_variables).
+GUARD_HELD = tab_variables.held_as("|".join((
+    skip_variables.NAMES, *sorted(send_program_variables.NAMES),
+    *(rf"\w*{end}" for end in send_program_variables.PROXY_ENDS))))
+#: The head of a word that may stand for a name: a variable and nothing else (`$n`, `${n}`, as in `$n=1`).
+ONE_VARIABLE = re.compile(r"\$\{?[A-Za-z_]\w*\}?")
+
+
+def with_held_names(command: str) -> str:
+    """`command` with, ahead of it, each of its commands that has a variable of GUARD_HELD where a name stands, the
+    name written in: `export $n=0` is read as `export HUSKY=0`. A word of a sentence or of a heredoc is no such word.
+    A shell's `-c` code and what `eval` is handed are commands too: one that takes a name is added whole, so that its
+    setting and its send are read together, as typed ones are."""
+    line = re.sub(r"[\\'\"]", "", command)       # as the shell takes the quotes out
+    if not GUARD_HELD.search(line):
+        return command
+
+    def named(word: str) -> str:
+        head, equals, value = word.partition("=")
+        if not ONE_VARIABLE.fullmatch(head):
+            return word
+        return tab_variables.with_names(head, line, GUARD_HELD) + equals + value
+
+    added: list[str] = []
+    codes = [command]
+    for inside, code in enumerate(codes):       # grows as the codes inside are found
+        try:
+            steps = list(stepped_commands(split_heredocs(code)[0]))
+        except ValueError:
+            return tab_variables.with_names(command, line, GUARD_HELD)    # not split: read as a whole
+        filled = [(words, [named(word) for word in words]) for words, *_ in steps]
+        if any(words != new for words, new in filled):
+            added.append("; ".join(shlex.join(new) for words, new in filled if inside or words != new))
+        for words, *_ in steps:
+            program, handed_lines, _ = program_words(words)
+            codes.extend(handed_lines)
+            tool = os.path.basename(program[0]) if program else ""
+            if tool == "eval":
+                codes.append(" ".join(program[1:]))
+            elif SHELL_CODE.fullmatch(tool):
+                codes.extend(handed.text for handed in code_options.code_words(tool, program[1:]))
+    return "\n".join([*added, command])
+
+
 def variables_set(command: str) -> list[str]:
     """The names of the guards' variables the words of a command set (skip_texts, skip_variables.set_in), in the
     order they stand: what a sentence only spells sets nothing."""
@@ -10874,13 +10923,20 @@ def skip_variable(command: str, outside: tuple[str, ...], given: tuple[str, ...]
     stands sets nothing, and a command that only names the variable (`printf -v GUARD_X`, `export GUARD_X`)
     sets it as one that writes its value (skip_variables). `given` is what the command that runs this one as
     code sets (`GUARD_X=1 python3 push.py`), which the code's own commands get in their environment. A git
-    config of the command's own (new_repositories.CONFIG_VARIABLES) passes where nothing of its git reaches past
-    the repositories it makes in new folders: `outside`, what does (send_places), is empty."""
+    config of the command's own (new_repositories.CONFIG_VARIABLES), and another place for the guards' settings
+    (skip_variables.PLACES: a test's own platform), pass where nothing of its git reaches past the repositories it
+    makes in new folders: `outside`, what does (send_places), is empty. For another place alone, what leaves
+    nothing in history that was there and sends nothing (new_repositories.PlacePasses) may reach past them."""
     names = [*given, *variables_set(command)]
-    if other := next((name for name in names if name not in new_repositories.CONFIG_VARIABLES), None):
+    if other := next((name for name in names if name not in new_repositories.CONFIG_VARIABLES
+                      and not skip_variables.is_place(name)), None):
         return f"sends with {other} set"
+    kept = "git"
+    if not any(name in new_repositories.CONFIG_VARIABLES for name in names):
+        kept = "commit and push"
+        outside = tuple(reason for reason in outside if not isinstance(reason, new_repositories.PlacePasses))
     if names and outside:
-        return (f"sends with {names[0]} set; that passes only where every git of the command stays in a repository "
+        return (f"sends with {names[0]} set; that passes only where every {kept} of the command stays in a repository "
                 f"it makes in a folder of `mktemp -d` and sends nowhere else, and here: {outside[0]}")
     return None
 
@@ -11289,6 +11345,7 @@ def bypass(command: str, cwd: str, areas, depth: int = 0,
     '...git push...'` runs `GUARD_X=1 git push`), and code of another language that spells a send is held to them
     as a text, as skip_variables.hides_a_send holds it. `swapped` is the same for the variables that swap what a send
     runs or connects with (send_program_variables): the code a line runs is read as a send with them set."""
+    command = with_held_names(command)
     # A flag or a setting a loop hands its body (`for f in --no-verify; do git commit $f`) is judged in its round.
     if LOOPS_OVER_OPTIONS.search(command):
         import written_loops
@@ -11352,7 +11409,10 @@ def bypass(command: str, cwd: str, areas, depth: int = 0,
     hidden = skip_variables.hands_a_send_to_a_runner(command) or (
         not sends and not skipping and bool(skip_variables.MENTIONED.search(command))
         and skip_variables.hides_a_send(skip_texts(command)))
-    if not sends and not skipping and not hidden:
+    # `git merge`, `rebase` and the like make commits and are no send: only a moved place is held for them.
+    commits = any(isinstance(reason, new_repositories.CommitReach) for reason in outside) \
+        and any(skip_variables.is_place(name) for name in (*given, *variables_set(command)))
+    if not sends and not skipping and not hidden and not commits:
         return None
     if hidden:
         outside = (*outside, HIDDEN_SEND)
@@ -11595,6 +11655,75 @@ def settings_change(tool: str, args: dict, cwd: str, written: str, depth: int = 
         if settings_file_kind(output.target, output.folder) in ("git", "repository") \
                 and (program := brought_settings.carried_by(output)) is not None:
             return f"{output.target}, which git reads its settings from, put there by {program}: {MOVES_SENDS}"
+    return code_settings_change(command, cwd) if not depth else None
+
+
+#: HOME given another value: by a line's assignment, or by code in its environment or in the one it hands on.
+MOVED_HOME = later_pattern(r"""(?<![\w-])HOME=(?!["']?\$\{?HOME\b)"""
+                           r"""|environ\[\s*["']HOME["']\s*\]\s*=(?!=)|["']HOME["']\s*:|setenv\(\s*["']HOME["']""")
+#: What a refusal says of a write whose text the code does not spell out.
+UNSPELLED = ("with text the code does not spell out (spell what is written in the code, or write it with "
+             "`git config <key> <value>`)")
+
+
+def code_settings_change(command: str, cwd: str, depth: int = 0) -> str | None:
+    """What the code a command runs writes into a file git reads its settings from, that moves a send, or None: a key
+    that moves one, spelled in code that writes the file, and for the operator's and the machine's files a text the code
+    does not spell (read from another file, taken in as it runs). Under a HOME the line or the code moves, only a path
+    spelled with the home itself is the operator's."""
+    targets = list(named_with_folders(command, cwd, deployed_code=False)[0])
+    # What a file of code composes, or code writes to a word it is handed, is not among those names.
+    if any(words or read_from for _, words, _, read_from in python_runs(command, cwd)):
+        targets += [path for path, _, _, _ in composed_paths(command, cwd, writes=True, handed=True)]
+    if not any(settings_file_kind(target, cwd) in ("git", "repository") for target in targets):
+        return None
+    home = str(Path.home())
+
+    def kind_of(path: str, here: str, code: str) -> str | None:
+        texts = (command, code)
+        if any(map(MOVED_HOME.search, texts)) and not any(home in text for text in texts) \
+                and holds(real(home), real(os.path.expanduser(path), here)):
+            return None
+        return settings_file_kind(path, here)
+
+    def told_of(file: str, what: str) -> str:
+        return f"{file}, which git reads its settings from, {what}: {MOVES_SENDS}"
+
+    import code_git   # only a call that writes a file of settings
+    from code_writes import python_contents
+    for code, words, here, read_from in python_runs(command, cwd):
+        file = str(read_from[0]) if read_from is not None and read_from[1] == code else None
+        filled = with_handed_words(code, words, command)[0] if words else code
+        written = python_contents.PythonContents(code)
+        opened = python_contents.PythonContents(filled) if words else written
+        for at, named in enumerate(opened.found):
+            for path, _ in code_git.python_paths(filled, file, [(named.call, named.target)]):
+                if not (kind := kind_of(path, here, code)) in ("git", "repository"):
+                    continue
+                if keys := git_settings_files.spelled_keys(python_contents.spelled_strings(code),
+                                                           repository=kind == "repository"):
+                    return told_of(path, f"with {keys[0]}")
+                # Told is asked of the code as written: a word the line hands it is taken in as it runs.
+                asked = [written.found[at]] if len(written.found) == len(opened.found) else written.found
+                if kind == "git" and not all(map(written.told, asked)):
+                    return told_of(path, UNSPELLED)
+        for line in code_writes.python.commands_run(code):
+            if depth < NESTED and (found := code_settings_change(line, here, depth + 1)):
+                return found
+            if placing_program(line):
+                for target in named_with_folders(line, here, deployed_code=False)[0]:
+                    if kind_of(str(target), here, code) == "git":
+                        return told_of(str(target), UNSPELLED)
+    # Other languages are not read as a tree: each string is judged as the text of a file, its `\n` a line's end.
+    for program, code, here in handed_code(command, cwd):
+        if calls.language_of(program) == "python":
+            continue
+        for target in named_with_folders(command, cwd, deployed_code=False)[0]:
+            kind = kind_of(str(target), here, code)
+            if kind in ("git", "repository") and (added := git_settings_files.added_settings(
+                    "\n".join(text.replace("\\n", "\n") for text, _ in literals(code)),
+                    repository=kind == "repository")):
+                return told_of(str(target), f"with {added[0]}")
     return None
 
 
