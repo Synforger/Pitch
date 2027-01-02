@@ -748,17 +748,19 @@ for name in ("open_context", "line_tokens", "reread_tokens"):
     setattr(guard, name, counted(getattr(guard, name)))
 
 
-def handed_for(heredocs):
+def handed_for(lead, heredocs):
     handed[0] = 0
-    script = "".join(f"echo 'step {n} of the work, told at some length'\ncat <<END > out{n}\nline {n}\nEND\n"
-                     for n in range(heredocs))
+    script = lead + "".join(f"echo 'step {n} of the work, told at some length'\ncat <<END > out{n}\nline {n}\nEND\n"
+                            for n in range(heredocs))
     assert len(list(guard.opened_heredocs(script))) == heredocs
     return handed[0]
 
 
-once, twice = handed_for(150), handed_for(300)
-print(once, twice)
-assert 0 < once and twice < 3 * once
+# the second lead has quotes inside a substitution inside quotes, which only the reader of shell_commands reads
+for lead in ("", 'HERE="$(cd "$(dirname "$0")/.." && pwd)"\n'):
+    once, twice = handed_for(lead, 150), handed_for(lead, 300)
+    print(once, twice)
+    assert 0 < once and twice < 3 * once
 PY
     run python3 -B "${BATS_TEST_TMPDIR}/grown.py" "${GUARD_ROOT}"
     [ "${status}" -eq 0 ] || { echo "${output}"; return 1; }

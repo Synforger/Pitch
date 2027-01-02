@@ -617,8 +617,12 @@ def run_code(command: str, found: Heredoc) -> str:
 
 #: From this length on, what stands before a clean place of a command is not read again for each heredoc.
 HEAD_CUT_FROM = 2000
-#: Of the line starts that may be clean, how many of the last are tried at a heredoc.
-HEAD_TRIES = 3
+#: How far the cut of a head is moved at a time, and how far on the places tried go after NEAR_TRIES that were not
+#: clean.
+HEAD_STEP = 1000
+NEAR_TRIES = 3
+#: How many places that are not clean are tried, since the last one that was, before a head is left as it is.
+HEAD_TRIES = 9
 #: Two heredocs on one line: where the second body lies is not told, so no head of such a command is left out.
 TWO_HEREDOCS = re.compile(r"<<(?!<)[^\n]*(?<!<)<<(?!<)")
 #: A word written behind a head to see that it starts a command of its own there.
@@ -628,13 +632,15 @@ HEAD_PROBE = "__GUARD_NEXT__"
 class ReadHead:
     """How much of a text that only grows leaves no reading open. What stands before `cut` changes nothing in how the
     rest is read, so a reader of the command at the end is handed the rest alone. `ansi` and `cuts` keep what of
-    that head decides which reader reads the whole first (_steps_as_split)."""
+    that head decides which reader reads the whole first (_steps_as_split). `reread_only` says that the head is read
+    only by the reader of shell_commands (reread_tokens), which then must be the one that reads the whole first."""
 
     def __init__(self) -> None:
         self.cut = 0
-        self.ansi = self.cuts = False
-        self._scanned = self._braces = self._failed = 0
-        self._even: list[int] = []      # the line starts past `cut` that stand in no `{` and go on from no line
+        self.ansi = self.cuts = self.reread_only = False
+        self._scanned = self._braces = self._failed = self._next = 0
+        # the line starts past `cut` that stand in no `{`, go on from no line and follow no line that opens a heredoc
+        self._even: list[int] = []
 
     def advance(self, text: str) -> None:
         """Move `cut` as far into `text`, which the text of the last call begins, as is surely clean."""
@@ -642,35 +648,45 @@ class ReadHead:
             line = text[self._scanned:end]
             self._braces += line.count("{") - line.count("}")
             self._scanned = end + 1
-            if not self._braces and not line.endswith("\\"):
+            if not self._braces and not line.endswith("\\") and "<<" not in line:
                 self._even.append(end + 1)
-        # a head the readers keep failing on is left whole, so that they read it no more than a few times
-        for place in reversed(self._even[-HEAD_TRIES:] if self._failed < HEAD_TRIES else []):
-            head = text[self.cut:place]
-            if open_context(head) != "":
+        for place in self._even:
+            if self._failed >= HEAD_TRIES:
+                break
+            if place < max(self._next, self.cut + HEAD_STEP):
                 continue
-            if leaves_nothing_open(head):
-                self.cut = place
-                self.ansi = self.ansi or ANSI_C_OPENING in head
-                self.cuts = self.cuts or cuts_a_string(head)
-                self._even = [each for each in self._even if each > place]
-                return
-            self._failed += 1
+            if self._take(text[self.cut:place]):
+                self.cut, self._failed = place, 0
+            else:
+                self._failed += 1
+                # the same head fails again, so no later call tries this place
+                self._next = place + (1 if self._failed % NEAR_TRIES else HEAD_STEP)
+        self._even = [each for each in self._even if each > self.cut]
+
+    def _take(self, head: str) -> bool:
+        """Whether `head`, the part past `cut` up to a line start, is clean; what it tells of the whole is kept."""
+        # a mark the text itself spells is found ahead of the real one by a reader of the whole
+        if OPENING_MARK in head or open_context(head) != "" or not leaves_nothing_open(reread_tokens, head):
+            return False
+        ansi, cuts = self.ansi or ANSI_C_OPENING in head, self.cuts or cuts_a_string(head)
+        if self.reread_only or not leaves_nothing_open(line_tokens, head):
+            if not (ansi or cuts):      # shlex reads such a line first, and would have to read its head too
+                return False
+            self.reread_only = True
+        self.ansi, self.cuts = ansi, cuts
+        return True
 
 
-def leaves_nothing_open(head: str) -> bool:
+def leaves_nothing_open(reader: Callable[[str], Iterable[str]], head: str) -> bool:
     """Whether `head`, which ends at a line break with no quote, substitution or comment open (open_context), is read
-    whole by both readers and leaves nothing for what follows: a word behind it is a command of that word alone (no
-    operator of the head takes it, or the line break ahead of it), with no `case` and no list of an array open."""
-    for reader in (line_tokens, reread_tokens):
-        labels = CaseLabels()
-        try:
-            steps = list(steps_of(reader(head + HEAD_PROBE), labels))
-        except ValueError:
-            return False
-        if steps[-1] != ([HEAD_PROBE], [], None, "") or labels.open or list_left_open(steps):
-            return False
-    return True
+    by `reader` and leaves nothing for what follows: a word behind it is a command of that word alone (no operator of
+    the head takes it, or the line break ahead of it), with no `case` and no list of an array open."""
+    labels = CaseLabels()
+    try:
+        steps = list(steps_of(reader(head + HEAD_PROBE), labels))
+    except ValueError:
+        return False
+    return steps[-1] == ([HEAD_PROBE], [], None, "") and not labels.open and not list_left_open(steps)
 
 
 def marked_past(head: ReadHead, line: str) -> list[str] | None:
@@ -679,13 +695,28 @@ def marked_past(head: ReadHead, line: str) -> list[str] | None:
     rest = line[head.cut:]
     # the head may not reach the mark: a word that runs a substituted `cat` can stand lines before its heredoc
     if head.cut and head.cut < len(line) - len(OPENING_MARK) - 1 and "<(" not in rest:
-        # a `<( … )` may be quoted into its word, and a copy of the line written behind it, as the whole line decides
-        broken = with_line_breaks(escaped_dollars.as_split(rest))
-        if with_substitutions_held(broken) == broken:
-            words = _marked_words(rest, head.ansi or ANSI_C_OPENING in rest or cuts_a_string_past(head.cuts, rest))
+        as_the_shell = head.ansi or ANSI_C_OPENING in rest or cuts_a_string_past(head.cuts, rest)
+        if (as_the_shell and reread_reads(rest)) if head.reread_only else unchanged_by_holding(rest):
+            words = _marked_words(rest, as_the_shell)
             if words is not None:
                 return list(words)
     return marked_command(line)
+
+
+def reread_reads(line: str) -> bool:
+    """Whether reread_tokens reads `line`: where it does not, the other reader reads the whole or nothing does."""
+    try:
+        reread_tokens(line)
+    except ValueError:
+        return False
+    return True
+
+
+def unchanged_by_holding(line: str) -> bool:
+    """Whether line_tokens reads `line` as it is: a `<( … )` may be quoted into its word, and a copy of the line
+    written behind it, as the whole line decides."""
+    broken = with_line_breaks(escaped_dollars.as_split(line))
+    return with_substitutions_held(broken) == broken
 
 
 def heredoc_places(command: str) -> Iterator[tuple[re.Match, int, int, int, str, int, ReadHead]]:
