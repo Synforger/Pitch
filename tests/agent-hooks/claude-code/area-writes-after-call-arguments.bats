@@ -74,8 +74,11 @@ PY
     # a module the script imports reads the script's words, which are not handed to it by themselves
     printf '%s\n' 'import sys' 'def save():' '    open(sys.argv[1] + "/_common", "w")' > "${TOOL}/keeper.py"
     printf '%s\n' 'import keeper' 'keeper.save()' > "${TOOL}/imports.py"
+    # the folder of the script is no word it is handed
+    printf '%s\n' 'import os' 'import sys' 'out = open(os.path.dirname(sys.argv[0]) + "/_common", "w")' \
+        > "${TOOL}/beside.py"
     local name
-    for name in main popped listed pair imports; do
+    for name in main popped listed pair imports beside; do
         CWD="${H}/org/team" before "python3 ${TOOL}/${name}.py ${H}/out ${H}/out"
         passed
         run looked

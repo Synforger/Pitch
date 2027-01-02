@@ -66,7 +66,8 @@ class _Arguments(ast.NodeTransformer):
         change the words later (`exec`, `del sys.argv[0]`). `shifted`: as after such a `del`, the words from 0 on.
         `looking`: for where to look after the call, so a module the code registers by its name
         (`sys.modules[name] = module`) and an attribute it reaches on an object (`getattr`, `setattr`) change no
-        word. `ungiven`: the string written for a word the command does not hand."""
+        word. `ungiven`: the string written for a word the command does not hand; with it, `sys.argv[0]`, which is
+        no word of the command, is left as the code has it."""
         self._argv = list(words) if shifted else ["", *words]
         self._running = running
         self._looking = looking
@@ -121,6 +122,8 @@ class _Arguments(ast.NodeTransformer):
         if self._is_argv(node.value) and isinstance(node.ctx, ast.Load):
             index = node.slice
             if isinstance(index, ast.Constant) and isinstance(index.value, int):
+                if index.value == 0 and self._ungiven:
+                    return node
                 try:
                     return ast.Constant(self._argv[index.value])
                 except IndexError:
