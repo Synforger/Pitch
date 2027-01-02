@@ -4006,6 +4006,15 @@ root: everyone writes below those, so only the files right in them are read, bes
 A walk that goes through macOS's data volume (`/System/Volumes/Data`) comes to a folder that stands at the root too
 once, spelled from the root, as it is spelled where it is left out and where boundaries are drawn.
 
+A place the guard named can be home itself, or a folder that holds it (`cp f ~/` names home): all below it is
+then walked, and that says nothing of where the call wrote. The change time of thousands of files under home can move
+at once with nothing written to them, so such a walk passes over a file whose attributes alone moved: its
+modification time, its birth time and the modification time of its folder are all from before the call
+(`attributes_alone.py`). Looked at as before are a file that came with a folder moved there, one right in home, one
+right in a folder the command names by its whole path, a link, and whatever a narrower place, git or its own path
+leads to. What such a walk no longer sees is a file further down that was written over in place and given its older
+modification time back, with no name put into its folder or taken from it.
+
 It also looks at the folders the command line spells a path of (as a script's argument, in the list of a loop,
 inside a string) that are another boundary's to the session as it was before the call: 4 at
 most, listed for 0.03 s before the call and walked for 0.03 s after it (`GUARD_HAND_NAMED_LIMIT_S`), a repository
@@ -4137,7 +4146,7 @@ What each changed file is held to:
 | `place` | the session read inside a boundary, may not write there (the same judgement as before a write), and the file is in another boundary or in a repository that publishes outside every boundary. No word is needed |
 | `names` | a word of the list of an area that holds the file; in a repository outside every area, a word of the list that repository is committed with. Not the `.git` file at the root of a worktree (a plain file of that name, of the one line `gitdir: <folder>`, where the `gitdir` file of that folder names it back), here or in the check of an area's folders |
 | `copies` | text of a document of an area other than the one the file is in and those around it, as a file handed to people is compared. Compared only where the session has read something that would count |
-| `secret` | a key value found by the key scan (nothing is told where that scan is not installed with the guard), except in a `secrets/` folder, a `.env` file, a file git ignores, or a profile a Chromium browser made (`Default`, `Profile 1` and the like, right below a folder that holds `Local State` and `Last Version`): a new one already holds a dozen values that read as keys. What is committed or sent from there is scanned as ever |
+| `secret` | a key value found by the key scan (nothing is told where that scan is not installed with the guard), except in a `secrets/` folder, a `.env` file, a file git ignores, or a profile a Chromium browser made (`Default`, `Profile 1` and the like, right below a folder that holds `Local State` and `Last Version`): a new one already holds a dozen values that read as keys. Nor in a file a package manager unpacked (below `node_modules`, or below what uv unpacked, an `archive-v<number>` folder of a folder that holds `CACHEDIR.TAG`), unless the call that changed it named a place there or wrote to a destination that could not be read: published packages hold example keys. What is committed or sent from any of these is scanned as ever |
 
 Whose a changed file is, where the guard did not hand over its own path as a destination (a file below a folder
 it handed over is judged so too), goes by when it changed and

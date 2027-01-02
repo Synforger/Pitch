@@ -21,8 +21,8 @@ Each changed file is held to four things:
 - copies: text of the documents of other areas (send-scan.py `judge_handed`), where the session has
   read something that comparison would count.
 - secret: key values (scanners/secrets/secret-scan.py), but not where keys are kept by rule, nor in a browser's
-  own profile (browser_profiles.py), nor in a file of node_modules that the call changed without naming a place
-  there (installed_files.py).
+  own profile (browser_profiles.py), nor in a file of node_modules or of what uv unpacked in its cache that the
+  call changed without naming a place there (installed_files.py).
 
 A folder the command line spells a path of (or the folder of a file it spells), where it is another boundary's, is
 looked at too, wherever the word stands: as a script's argument, in the list of a loop, inside a string. A file
@@ -85,6 +85,7 @@ import after_found  # noqa: E402
 import after_queue  # noqa: E402
 import area_after  # noqa: E402
 import area_marks  # noqa: E402
+import attributes_alone  # noqa: E402
 import browser_profiles  # noqa: E402
 import call_changes  # noqa: E402
 import call_records  # noqa: E402
@@ -420,6 +421,11 @@ def _all_over(folders: set[Path]) -> set[Path]:
 def _homes(home: str) -> frozenset[Path]:
     """The home folder as it is spelled and as its links lead."""
     return frozenset({Path(home), resolved(home)})
+
+
+def _all_below_home(folder: Path, deep: bool) -> bool:
+    """Whether a walk of `folder` reads all below the home folder."""
+    return deep and any(holds(folder, home) for home in _homes(str(Path.home())))
 
 
 def _in_kernel_view(path: str) -> bool:
@@ -1190,17 +1196,19 @@ class _Look:
         looked = 0
         while looked < len(rest.files) and (looked < WALK_STEP or time.monotonic() <= deadline):
             path, moved_at = rest.files[looked]
-            self._add(Path(from_root(path)), moved_at=moved_at, named=named, rest=rest)
+            self._add(Path(from_root(path)), moved_at=moved_at, named=named, rest=rest,
+                      wide=_all_below_home(folder, rest.deep))
             looked += 1
         if files := rest.files[looked:]:
             return rest._replace(files=files)
         if not rest.folders:
             return None
+        wide = _all_below_home(folder, rest.deep)
         try:
             for path, moved_at in _files_below(folder, deep=rest.deep, deadline=deadline, since=rest.since,
                                                moved=functools.partial(self._moved, since=rest.since),
                                                resumed=rest.folders, at_least=max(WALK_STEP - looked, 1)):
-                self._add(path, moved_at=moved_at, named=named, rest=rest)
+                self._add(path, moved_at=moved_at, named=named, rest=rest, wide=wide)
         except _CutOff as cut:
             files, folders = cut.left()
             return rest._replace(files=files, folders=folders)
@@ -1240,16 +1248,24 @@ class _Look:
         return stat.st_ctime if stat.st_ctime >= since > stat.st_mtime else None
 
     def _add(self, path: Path, *, moved_at: float | None = None, named: Path | None = None,
-             handed: bool = False, of_git: bool = False, rest: walk_rests.Rest | None = None) -> None:
+             handed: bool = False, of_git: bool = False, rest: walk_rests.Rest | None = None,
+             wide: bool = False) -> None:
         """Take the file into `found` where it changed since this call began, or with `rest` since the earliest of
-        the calls whose walks left it."""
+        the calls whose walks left it. With `wide`, met by a walk of all below home, one whose attributes alone moved
+        is left (attributes_alone.py), unless it came with a folder, lies right in home or lies right in a folder the
+        command names."""
         if path.is_relative_to(self.marks_place):
             return
         try:
             stat = path.stat()
         except OSError:
             return
-        changed = call_changes.change_ns(stat) / 1e9 >= (self.since if rest is None else rest.since)
+        since = self.since if rest is None else rest.since
+        changed = call_changes.change_ns(stat) / 1e9 >= since
+        # asked of a changed file alone: a walk hands over every file, and the rest costs a stat or two
+        if wide and changed and moved_at is None and path.parent not in self.named and path.parent not in _homes(str(Path.home())) \
+                and attributes_alone.moved_alone(path, stat, since):
+            return
         if path.name != ".DS_Store" and (moved_at is not None or changed) and not _no_call_wrote(path, stat):
             held = self.found.setdefault(path, _Found(stat, moved_at=moved_at, named=named, rest=rest))
             held.named = held.named or named
@@ -1258,12 +1274,13 @@ class _Look:
 
     def _walk(self, folder: Path, *, deep: bool, deadline: float, named: Path | None = None,
               after: float | None) -> None:
+        wide = _all_below_home(folder, deep)
         try:
             with timed("walk"):
                 for path, moved_at in _files_below(folder, deep=deep, deadline=deadline, moved=self._moved,
                                                    first=self._named_below(folder) if deep else (),
                                                    after=after, since=self.since):
-                    self._add(path, moved_at=moved_at, named=named)
+                    self._add(path, moved_at=moved_at, named=named, wide=wide)
         except _CutOff as cut:
             self.cut_folders.append(folder)
             # what `/*` came to is named and let go: it is the whole machine
