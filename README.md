@@ -3917,6 +3917,8 @@ its look. A change of the guard's settings is told after such a command too, and
 operator are walked after it as after any call. A folder that is no repository is
 read with all below it, but for home, what is above it, the root of the platform and the folders right below that
 root: everyone writes below those, so only the files right in them are read, besides the places the guard named.
+A walk that goes through macOS's data volume (`/System/Volumes/Data`) comes to a folder that stands at the root too
+once, spelled from the root, as it is spelled where it is left out and where boundaries are drawn.
 
 It also looks at the folders the command line spells a path of (as a script's argument, in the list of a loop,
 inside a string) that are another boundary's to the session as it was before the call: 4 at
