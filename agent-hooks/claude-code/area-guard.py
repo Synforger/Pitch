@@ -4224,6 +4224,12 @@ def may_take_away(command: str, cwd: str) -> list[Path]:
     return list(distinct(reached.may_take))
 
 
+@functools.lru_cache(maxsize=None)
+def run_through(line: str, written: str, fed: tuple[tuple[str, str], ...]) -> tuple[list, list] | None:
+    """opened_loops.gone_round of a line as read_steps cuts it, made once a call however many readings ask."""
+    return opened_loops.gone_round(read_steps(line, written=written), fed)
+
+
 def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, distribution_code: bool,
                 fresh_temporary: bool, printed_paths: bool, reached: Reached | None,
                 outer: tuple[str, ...] = (), operands: bool = True, put: bool = False,
@@ -4240,7 +4246,7 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
         written_line = UNQUOTED_MKTEMP.sub(r'\1"\2"', written_line)
     line, fed = split_heredocs(written_line)
     commands = read_steps(line, written=written_line)
-    run_on = None if certain else opened_loops.gone_round(commands, fed)
+    run_on = None if certain else run_through(line, written_line, tuple(fed))
     if again and run_on:
         commands, fed = run_on
     # The words of the line with a `$` their own shell takes as a letter, by how they read once split.

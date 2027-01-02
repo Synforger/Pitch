@@ -124,13 +124,17 @@ def opened(steps: list[Step], around: frozenset[str] | set[str] = frozenset()) -
 # --- a second time round -------------------------------------------------------------------------------------------
 
 Fed = tuple[str, str]       # (the program a heredoc feeds, its body)
-Item = tuple[Step, list[Fed]]       # a command, and the heredocs fed to it
+# a command, the heredocs fed to it, and whether the second reading reads what it names (else it only carries state)
+Item = tuple[Step, list[Fed], bool]
 
 #: The most commands a second reading is made of; a line longer once run through is read as it stands alone.
 MOST_RUN_COMMANDS = 1500
 #: What leaves the shell that runs it changed for the commands after it: where it stands, or what a name holds.
 CHANGES = frozenset({"cd", "pushd", "popd", "read", "mapfile", "readarray", "shift", "set", "unset", "getopts", "let",
                      "eval", "source", "."})
+#: What the second reading keeps whole where it does not read a command: what opens and closes a block, and what
+#: makes a link or a folder a later name goes through.
+CARRIES = LOOPS | {"done", "fi", "esac", "case", "{", "}", "function", "ln", "mkdir", "mv"}
 SETS = re.compile(r"[A-Za-z_]\w*(?:\[[^\]]*\])?\+?=")
 DECLARING = frozenset({"export", "declare", "typeset", "local", "readonly"})
 DEFAULT_SETS = re.compile(r"\$\{[A-Za-z_]\w*:?=")      # `${name:=word}` gives the name a value
@@ -149,7 +153,7 @@ def _program(words: list[str]) -> list[str]:
 
 
 def _changes(items: list[Item]) -> bool:
-    for (words, _, _, _), _ in items:
+    for (words, _, _, _), _, _ in items:
         head = _program(words)
         given = words if not head or head[0] in DECLARING else words[:len(words) - len(head)]
         if head[:1] and head[0] in CHANGES or any(map(SETS.match, given)) or any(map(DEFAULT_SETS.search, words)):
@@ -158,7 +162,7 @@ def _changes(items: list[Item]) -> bool:
 
 
 def _writes(items: list[Item]) -> bool:
-    for (words, redirects, _, _), _ in items:
+    for (words, redirects, _, _), _, _ in items:
         if any(">" in operator and target != "/dev/null" and not target.isdigit() for operator, target in redirects):
             return True
         head = _program(words)
@@ -200,8 +204,22 @@ def _defined(items: list[Item], at: int) -> tuple[str, int, int] | None:
 
 
 def _with_words(item: Item, words: list[str], ended_by: str | None = None) -> Item:
-    (_, redirects, here, operator), fed = item
-    return (words, redirects, here, operator if ended_by is None else ended_by), fed
+    (_, redirects, here, operator), fed, read = item
+    return (words, redirects, here, operator if ended_by is None else ended_by), fed, read
+
+
+def _to_read(items: list[Item]) -> list[Item]:
+    return [(step, fed, True) for step, fed, _ in items]
+
+
+def _carried(item: Item) -> Item:
+    """A command the second reading does not read, as far as it bears on what is read after it: whole where it changes
+    the shell, feeds the next one or carries a block, else the words before its program alone."""
+    (words, _, _, ended_by), _, read = item
+    head = _program(words)
+    if read or not head or head[0] in CHANGES | DECLARING | CARRIES or ended_by in ("|", "|&"):
+        return item
+    return (words[:len(words) - len(head)], [], None, ended_by), [], read
 
 
 class _Run:
@@ -211,6 +229,7 @@ class _Run:
         self.functions: dict[str, list[Item]] = {}
         self.count = 0
         self.differs = False
+        self.moved = False      # a call has changed the shell: what follows is not where the line as it stands has it
 
     def through(self, items: list[Item], *, twice: bool, inside: frozenset[str] = frozenset()) -> list[Item]:
         """`items` as they run; with `twice`, each loop that changes something and writes goes round again."""
@@ -228,7 +247,7 @@ class _Run:
             words = items[at][0][0]
             head = _head(words)
             if head[:1] and head[0] in LOOPS:
-                end = _done_at([step for step, _ in items], at)
+                end = _done_at([step for step, _, _ in items], at)
                 opens = next((each for each in range(at + 1, end or at) if "do" in items[each][0][0][:1]), None)
                 if end is not None and opens is not None:
                     out += self._loop(items, at, opens, end, twice=twice, inside=inside)
@@ -237,16 +256,17 @@ class _Run:
             program = _program(words)
             if program[:1] and program[0] in self.functions and program[0] not in inside:
                 # the body runs where the call stands, and what ended the call ends the body
-                body = self.through(self.functions[program[0]], twice=twice, inside=inside | {program[0]})
+                body = _to_read(self.through(self.functions[program[0]], twice=twice, inside=inside | {program[0]}))
                 self.differs = self.differs or _writes(body) or _changes(body)
+                self.moved = self.moved or _changes(body)
                 ended_by = items[at][0][3]
                 if body:
-                    out.append(_with_words(items[at], words, ";"))
+                    out.append(self._placed(_with_words(items[at], words, ";")))
                     out += [*body[:-1], _with_words(body[-1], body[-1][0][0], ended_by or ";")]
                     self._counted(len(body))
                     at += 1
                     continue
-            out.append(items[at])
+            out.append(self._placed(items[at]))
             self._counted(1)
             at += 1
         return out
@@ -264,9 +284,12 @@ class _Run:
             if keyword in ("while", "until"):      # the condition is asked before each round
                 condition = _head(head[0][0][0])[1:]
                 again = [_with_words(head[0], condition), *head[1:], *again]
-            round_two = [_with_words(item, item[0][0][1:] if item[0][0][:1] == ["do"] else item[0][0])
-                         for item in again]
+            round_two = _to_read([_with_words(item, item[0][0][1:] if item[0][0][:1] == ["do"] else item[0][0])
+                                  for item in again])
         return [*head, *first, *round_two, items[end]]
+
+    def _placed(self, item: Item) -> Item:
+        return (item[0], item[1], True) if self.moved else item
 
     def _counted(self, more: int) -> None:
         self.count += more
@@ -282,12 +305,14 @@ def gone_round(steps: list[Step], fed: Sequence[Fed]) -> tuple[list[Step], list[
     """The commands of a line, and the heredocs fed to them in order, as they run when each loop goes round a second
     time and each call of a function the line defines runs its body there: what the first round left behind (where the
     shell stands, what a name holds) is then there for the second. A loop goes round again only where its body both
-    changes that and writes. None where no command would be read otherwise than the line reads it."""
+    changes that and writes. Only the second rounds and the calls, and what follows a call that changes the shell, are
+    whole: the rest is read as the line stands already, and is cut to what bears on them (_carried). None where no
+    command would be read otherwise than the line reads it."""
     waiting = list(fed)
     items: list[Item] = []
     for step in steps:
         count = min(sum(operator in ("<<", "<<-") for operator, _ in step[1]), len(waiting))
-        items.append((step, waiting[:count]))
+        items.append((step, waiting[:count], False))
         del waiting[:count]
     run = _Run()
     try:
@@ -296,4 +321,6 @@ def gone_round(steps: list[Step], fed: Sequence[Fed]) -> tuple[list[Step], list[
         return None
     if not run.differs:
         return None
-    return [step for step, _ in through], [each for _, bodies in through for each in bodies] + waiting
+    # a command cut to nothing that only stands between two others is left out
+    through = [item for item in map(_carried, through) if item[0][0] or item[0][1] or item[0][3] != ";"]
+    return [step for step, _, _ in through], [each for _, bodies, _ in through for each in bodies] + waiting
