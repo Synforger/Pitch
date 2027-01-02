@@ -273,6 +273,10 @@ def _placed(source: Source, *, named: bool) -> tuple[Source, bool] | None:
     return dataclasses.replace(source, text=text), sure
 
 
+#: The types of the words that say nothing beside their letters.
+PLAIN_TYPES = frozenset({str})
+
+
 def read(call: Call) -> CallReading:
     """What the file `call` runs holds, as code; nothing when the call runs no file of code.
 
@@ -281,7 +285,8 @@ def read(call: Call) -> CallReading:
     fed = tuple(program_runs.settled(name) for name in call.fed)
     call = call if fed == call.fed else dataclasses.replace(call, fed=fed)
     words = (*call.words, *call.fed, *(word for pair in call.environment for word in pair))
-    return _answer(call, tuple(map(_said_beside_letters, words)), line.current())
+    said = () if PLAIN_TYPES.issuperset(map(type, words)) else tuple(map(_said_beside_letters, words))
+    return _answer(call, said, line.current())
 
 
 def _said_beside_letters(word: str) -> tuple[object, ...] | None:

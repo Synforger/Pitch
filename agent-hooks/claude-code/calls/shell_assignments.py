@@ -37,6 +37,7 @@ import opened_loops
 from calls.languages import SHELL, language_of
 from shell_commands import ASSIGNMENT, HEADERS, LEADS, NESTED, RUNTIME, WRITES, Word, _tokens, for_shell, program_of
 from later import later_pattern
+from path_forms import base_name
 
 #: The builtins whose operands are assignments.
 DECLARING = frozenset({"declare", "export", "local", "readonly", "typeset"})
@@ -157,7 +158,7 @@ def _keep(words: list[Word], fed: list[str], targets: list[str], written: dict[s
     """Keep the text one command writes to files: what it is fed (`cat > f <<EOF`, `tee f <<EOF`), and the words
     an `echo` or a `printf` writes out. A file is known by its name alone, whatever folder it is spelled from."""
     program = program_of(words)[0] if words else []
-    name = os.path.basename(program[0]) if program else ""
+    name = base_name(program[0]) if program else ""
     if name == "tee":
         targets = [*targets, *(str(word) for word in program[1:] if not word.startswith("-"))]
     texts = [*fed, " ".join(map(str, program[1:]))] if name in ECHOES else fed
@@ -178,7 +179,7 @@ def _of_command(words: list[Word], fed: list[str], depth: int, written: dict[str
     codes = list(lines)
     yield from _written_around(words, depth)
     if program:
-        name = os.path.basename(program[0])
+        name = base_name(program[0])
         yield from _builtin_steps(name, program[1:], depth)
         codes += _callbacks(name, program[1:])
         if name in DECLARING:
@@ -447,7 +448,7 @@ XARGS_REPLACE = ("-I", "-J", "-i", "--replace")
 
 def printed_lines(words: Sequence[str]) -> list[str]:
     """The lines an `echo` or a `printf` of these words writes out, as far as the words spell them."""
-    name = os.path.basename(words[0]) if words else ""
+    name = base_name(words[0]) if words else ""
     args = list(words[1:])
     if name == "echo":
         while args and re.fullmatch(r"-[neE]+", args[0]):
@@ -472,6 +473,7 @@ def printed_lines(words: Sequence[str]) -> list[str]:
     return [line for line in WRITTEN_BREAK.split(text) if line.strip()]
 
 
+@functools.lru_cache(maxsize=None)
 def spelled_out(line: str) -> str:
     """`line` with each value a name is given by a substitution written as what it prints, where the line spells all
     of it: `$(echo …)`, `$(printf …)`, `$(dirname …)`, `$(cd X && pwd)`, `$(realpath …)`. Any other stays."""
@@ -500,6 +502,7 @@ def spelled_out(line: str) -> str:
     return ASSIGNED_FOLDER.sub(folder, ASSIGNED_PATH.sub(resolved, ASSIGNED_PRINT.sub(printed, line)))
 
 
+@functools.lru_cache(maxsize=None)
 def gives_words(line: str) -> bool:
     """Whether a line gives positional parameters it then uses, or takes a slice of an array: what only a reading
     that follows them (HeldValues.follows) writes out."""
@@ -549,6 +552,18 @@ def _let_go(values: Sequence[str], weigh: Weigh) -> tuple[str, ...]:
     return tuple(held)
 
 
+@functools.lru_cache(maxsize=None)
+def _array_literals(line: str) -> dict[str, tuple[tuple[str, ...], ...]]:
+    """The words of each array `line` writes out, by its name, read once for all the readers of the line."""
+    found: dict[str, tuple[tuple[str, ...], ...]] = {}
+    for name, listed in ARRAY_LITERAL.findall(line):
+        try:
+            found[name] = (*found.get(name, ()), tuple(shlex.split(listed, comments=True)))
+        except ValueError:
+            pass
+    return found
+
+
 class HeldValues:
     """What each variable may hold as the commands of a line are read in order, as the shell keeps it: a function's
     definition sets nothing, and a call of it sets what its body does but for what the body declares its own; a
@@ -584,12 +599,8 @@ class HeldValues:
         self._loops: dict[int, int] = {}                    # where a loop opens: the command of its `done`
         self._inside: list[int] = []                        # of each command, how many blocks hold it
         self._heredocs: dict[int, list[str]] = {}           # the bodies fed to the command
-        self._literals: dict[str, list[list[str]]] = {}
-        for name, listed in ARRAY_LITERAL.findall(line):
-            try:
-                self._literals.setdefault(name, []).append(shlex.split(listed, comments=True))
-            except ValueError:
-                pass
+        # those not read yet: each reader of the line takes them off one by one
+        self._literals = {name: list(written) for name, written in _array_literals(line).items()}
         self._outline([body for _, body in fed])
 
     def _outline(self, bodies: list[str]) -> None:
@@ -810,6 +821,8 @@ class HeldValues:
     def other_fillings(self, text: str, fill: Callable[[str], str]) -> list[str]:
         """`fill(text)` for each other value a name `text` uses may hold."""
         out = []
+        if "$" not in text:
+            return out
         for round_at, _ in enumerate(self.each_value([text])):
             if round_at:
                 out.append(fill(text))
@@ -819,8 +832,10 @@ class HeldValues:
         """Once with `values` as it is, and then once for each other value a name `texts` uses may hold, put in
         `values` for that round, and once for each element a use of an array whose number is not spelled may take,
         put in `picked` (with_elements): one name at a time."""
-        others = [(name, other) for name in self.also for other in self.also[name]
-                  if any(re.search(rf"\$\{{?{name}(?!\w)", text) for text in texts)]
+        using = [text for text in texts if "$" in text] if self.also else []
+        others = [(name, other) for name in self.also
+                  if using and any(name in text and re.search(rf"\$\{{?{name}(?!\w)", text) for text in using)
+                  for other in self.also[name]]
         yield
         for name, other in others:
             kept = self.values.get(name)
@@ -1007,7 +1022,7 @@ class HeldValues:
         input on (`tee`, a `cat` of no file); or what every command of a `( )` or `{ }` group ending there prints."""
         bare = _bare(self.commands[at][0])
         if bare and at and self.commands[at - 1][3] in PIPED_AFTER:
-            name = os.path.basename(bare[0])
+            name = base_name(bare[0])
             if name == "tee" or name == "cat" and all(word.startswith("-") for word in bare[1:]):
                 return self._piped(at - 1, program)
         return [line for each in range(self.group_start(at), at + 1) for line in self._printed(each, program)]
@@ -1061,7 +1076,7 @@ class HeldValues:
             bare = bare[ahead:]     # what stands before a program (`IFS= read`) sets nothing for what follows
         if not bare:
             return
-        head = os.path.basename(bare[0])
+        head = base_name(bare[0])
         if self.follows:
             if head in ("set", "shift"):
                 return self._moved_words(head, bare[1:])

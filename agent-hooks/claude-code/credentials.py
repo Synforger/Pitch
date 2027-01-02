@@ -16,7 +16,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
 import path_checks  # noqa: E402
-from path_forms import compared_names, holds  # noqa: E402
+from path_forms import base_name, compared_names, holds  # noqa: E402
 from programs import registry  # noqa: E402
 from later import later_pattern  # noqa: E402
 
@@ -79,7 +79,7 @@ def change(words: list[str]) -> str | None:
     program, past what runs it (`sudo`, `env`, `xargs`: area-guard.py's program_words)."""
     if not words:
         return None
-    program = os.path.basename(words[0]).lower()
+    program = base_name(words[0]).lower()
     args = words[1:]
     judge = SPECIFIC.get(program)
     if judge is not None:
@@ -100,7 +100,7 @@ def is_own(words: list[str]) -> bool:
     """Whether a simple command that `change` names changes the machine's or the operator's own
     sign-in: a password, a login window, a keychain, FileVault, Touch ID, a key of the operator's.
     `words` start at the program, past what runs it."""
-    program = os.path.basename(words[0]).lower() if words else ""
+    program = base_name(words[0]).lower() if words else ""
     if program in OWN_COMMANDS:
         return tuple(_subcommands(program, words[1:])[:2]) == OWN_COMMANDS[program]
     return program in OWN_PROGRAMS or program in _flagged(always=True)
@@ -440,7 +440,7 @@ def handed_lines(words: list[str]) -> list[str]:
     `expect -c`, and the `do shell script "…"` strings of `osascript -e`. `words` start at the program."""
     if not words:
         return []
-    program, args = os.path.basename(words[0]).lower(), words[1:]
+    program, args = base_name(words[0]).lower(), words[1:]
     if program == "su" and "-c" in args[:-1]:
         return [args[args.index("-c") + 1]]
     if program == "ssh":
@@ -486,7 +486,7 @@ def changed_paths(words: list[str]) -> list[str]:
     `mv`) or opens up (`chmod`, `chown`), as written: what it writes is read elsewhere."""
     if not words:
         return []
-    program = os.path.basename(words[0]).lower()
+    program = base_name(words[0]).lower()
     paths = _positional(words[1:])
     if program in registry.names_with("removes", paths="all"):
         return paths
@@ -499,7 +499,7 @@ def mode_targets(words: list[str]) -> list[str]:
     """The files a simple command changes the mode, flags or owner of (`chmod`, `chflags`, `chown`, `chgrp`),
     as written; none for another program. The first operand says what to change them to, unless an option
     does: then every operand is a file."""
-    program = os.path.basename(words[0]).lower() if words else ""
+    program = base_name(words[0]).lower() if words else ""
     if program not in registry.names_with("writes", changes_mode=True):
         return []
     told_by_option = any(word.startswith("--reference=") for word in words) or program == "chmod" and any(
