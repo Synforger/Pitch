@@ -113,8 +113,9 @@ for arg in "$@"; do
         --body-file|--notes-file|--template|--input)
             skip=1
             ;;
-        -F|--field|-f|--raw-field)
-            # `key=@path` sends the key and the file's contents, never the path.
+        -F|--field)
+            # `key=@path` of a typed field sends the key and the file's contents, never the path. A raw field
+            # (`-f`) sends those characters, so it stays.
             case "${arg}" in
                 *=@*)
                     printf '%s=\n' "${arg%%=@*}" >> "${payload}"

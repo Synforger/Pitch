@@ -678,3 +678,17 @@ sys.exit(subprocess.run(["gh", "variable", "set", "NAME"], stdin=follower, timeo
     [ "$status" -eq 0 ] || { echo "${output}"; return 1; }
     ran
 }
+
+@test "gh-guard: a raw field sends its @path as it is written, and it is scanned" {
+    holds api repos/synforger/tool/issues -f "body=@/nowhere/${SENTINEL}.md"
+    holds api repos/synforger/tool/issues --raw-field "body=@${SENTINEL}"
+    holds workflow run w.yml -f "note=@${SENTINEL}"
+}
+
+@test "gh-guard: the path a typed field reads is still not scanned, and a clean raw @path is sent" {
+    mkdir -p "${BATS_TEST_TMPDIR}/${SENTINEL}"
+    printf 'plain\n' > "${BATS_TEST_TMPDIR}/${SENTINEL}/plain.md"
+    sends api repos/synforger/tool/issues -F "body=@${BATS_TEST_TMPDIR}/${SENTINEL}/plain.md"
+    sends api repos/synforger/tool/issues --field "body=@${BATS_TEST_TMPDIR}/${SENTINEL}/plain.md"
+    sends api repos/synforger/tool/issues -f "body=@someone"
+}
