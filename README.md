@@ -277,6 +277,12 @@ removed file) is judged by the innermost folder of `work-folders.txt` holding it
   swept in, stops the commit;
 - any other work folder (a tier beside it): another tab's, named or not.
 
+A merge that met a conflict is closed by a commit that can name no path, and most
+of what it holds is the other side's work. There a path of another tab's folder
+passes where it holds just what `git merge-tree` gives it, or, in a file the two
+sides changed against each other, the other side's version whole. Anything else
+in such a folder was put there by hand, and stops the commit as above.
+
 The refusal names each path and the command that unstages it. Paths outside
 every work folder, the files every tab shares, are not judged, and with no file
 or no work folder named nothing is. The check runs in an `exempt` repository
