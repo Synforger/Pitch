@@ -7570,7 +7570,9 @@ code_writes.python.standard_imports_hold = standard_imports_hold
 def arrives_on(candidate: Path, arrival: Arrival) -> bool:
     """Whether what `arrival` puts in place may be `candidate`, a file Python would run."""
     spots = (candidate, *candidate.parents) if arrival.whole_tree else (candidate,)
-    return any(spot == arrival.place or spot.match(str(arrival.place)) for spot in spots)
+    place = str(arrival.place)
+    return any(compared_names(spot) == compared_names(Path(place))
+               or Path(str(spot).casefold()).match(place.casefold()) for spot in spots)
 
 
 def unread_and_written(place: object) -> str:
@@ -7601,25 +7603,28 @@ def unread_python_refusal(command: str, cwd: str) -> str | None:
                     sealed.update(map(real, found.sealed))
     if not candidates and not sealed:
         return None
+    # a file written in another case is the file Python reads where one stands: compared as the disk would take them
+    named = set(map(compared_names, candidates))
     written, _, orders = named_with_folders(command, cwd)
     certain: set[Path] | None = None
     for path in map(real, written):
-        if any(path == folder or folder in path.parents for folder in sealed):
+        if any(holds(folder, path) for folder in sealed):
             return unread_and_written(path)
-        if path in candidates:
+        if compared_names(path) in named:
             return (f"python would run a file the same command writes ({path}): write the file in one command "
                     f"and run it in the next, so what runs can be read")
         # A package's folder put in place brings its `__init__.py`; `*.pth` stands for every such file of the folder.
         # A folder that code only hands to a command it runs (`subprocess.run(["flake8", "scripts"])`) is not put in
         # place by it as far as the table says: the command may write there, which is not a write of the line.
-        if path / "__init__.py" in candidates or (path.suffix == ".pth" and path.parent / "*.pth" in candidates):
+        if compared_names(path / "__init__.py") in named \
+                or (path.suffix.lower() == ".pth" and compared_names(path.parent / "*.pth") in named):
             if certain is None:
                 certain = set(map(real, named_with_folders(command, cwd, operands=False)[0]))
             if path in certain:
                 return (f"python would run a file the same command writes ({path}): write the file in one command "
                         f"and run it in the next, so what runs can be read")
     for arrival in (each for order in orders for each in order.arrivals):
-        if any(folder in Path(arrival.place).parents or arrives_on(folder, arrival) for folder in sealed):
+        if any(holds_below(folder, Path(arrival.place)) or arrives_on(folder, arrival) for folder in sealed):
             return unread_and_written(arrival.place)
         if any(arrives_on(candidate, arrival) for candidate in candidates):
             return (f"python would run a file the same command may put in place ({arrival.place}): put the files in "
