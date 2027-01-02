@@ -52,3 +52,22 @@ staged_scan() {
         [ "$status" -eq 0 ] || { echo "a push stopped: ${line}: ${output}"; return 1; }
     done
 }
+
+@test "corpus: what follows a carriage return or a line separator in an added line stops a commit and a push" {
+    records
+    local separator line
+    for separator in $'\r' $'\xe2\x80\xa8'; do
+        line="nothing of note${separator}${SENTENCE_EN}"
+        staged_scan "${line}"
+        [ "$status" -eq 1 ] || { echo "a commit passed: ${output}"; return 1; }
+        commit_line "${line}"
+        scan_last
+        [ "$status" -eq 1 ] || { echo "a push passed: ${output}"; return 1; }
+    done
+}
+
+@test "corpus: a file with CRLF line ends and nothing of an area passes a commit" {
+    records
+    staged_scan $'nothing of note\r\nanother line of ours\r'
+    [ "$status" -eq 0 ] || { echo "${output}"; return 1; }
+}

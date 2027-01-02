@@ -3349,13 +3349,14 @@ def added_lines(diff: str) -> list[tuple[str, str, str]]:
     """(group, where, line) for every line a diff adds (`git diff --cached --no-prefix`, what a
     commit adds): the group is `staged <path>` of the file it is added to, where is `<path>:<n>`.
     A hunk is read for as many lines as its header counts, so an added line that opens with
-    `++ ` is not taken for the next file's header."""
+    `++ ` is not taken for the next file's header. A line ends where git ends it, at a newline: each
+    piece a return or another line break makes inside it is compared as a line."""
     out: list[tuple[str, str, str]] = []
     path, old, new, at = "", 0, 0, 0
     for row in diff.split("\n"):
         if old > 0 or new > 0:
             if row.startswith("+"):
-                out.append((f"staged {path}", f"{path}:{at}", row[1:]))
+                out.extend((f"staged {path}", f"{path}:{at}", piece) for piece in row[1:].splitlines() or [""])
                 new, at = new - 1, at + 1
             elif row.startswith("-"):
                 old -= 1
@@ -3817,7 +3818,7 @@ def main(argv: list[str] | None = None) -> int:
         lines = [(args.text.name, f"{args.text.name}:{n}", line) for n, line in enumerate(
             args.text.read_text(encoding="utf-8", errors="replace").splitlines(), start=1)]
     elif args.diff:
-        lines = added_lines(args.diff.read_text(encoding="utf-8", errors="replace"))
+        lines = added_lines(args.diff.read_bytes().decode("utf-8", errors="replace"))   # a return stays one
         if not lines:
             return 0
     else:
