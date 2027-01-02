@@ -362,6 +362,33 @@ go(sys.argv[2:])'; do
     done
 }
 
+@test "area-guard: what code hands a shell is judged as typed, a value filled in or a value handed with -v among it" {
+    local command skip='git config guard.scope exempt'
+    for command in "perl -e 'system(\"rm -rf \$ENV{HOME}/.git-hooks\")'" \
+                   "ruby -e 'system(\"rm -rf ~/.git-hooks\")'" \
+                   "ruby -e 'system(\"rm -rf #{Dir.home}/.git-hooks\")'" \
+                   "node -e 'require(\"child_process\").execSync(\"rm -rf ~/.git-hooks\")'" \
+                   "node -e 'require(\"child_process\").execSync(\`rm -rf \${process.env.HOME}/.git-hooks\`)'" \
+                   "gawk --source='BEGIN{system(\"${skip}\")}'" \
+                   "gawk -i inplace 'BEGIN{system(\"${skip}\")}' f" \
+                   "busybox awk 'BEGIN{system(\"${skip}\")}'" \
+                   "awk -v c='${skip}' 'BEGIN{system(c)}'" \
+                   "awk -vc='${skip}' 'BEGIN{system(c)}'" \
+                   "bash -c \"awk -v c='${skip}' 'BEGIN{system(c)}'\""; do
+        bash_in "${PERSONAL}" "${command}"
+        denied || { echo "not refused: ${command}"; return 1; }
+    done
+    for command in "perl -ne 'print if /--no-verify/' README.md" \
+                   "node -e 'console.log(\"rm -rf ~/.git-hooks\")'" \
+                   "awk -v c='${skip}' '{print c}' README.md" \
+                   "awk -v n=3 'BEGIN{system(\"date\")}'" \
+                   "gawk -i inplace '{print \$1}' notes.md" \
+                   "busybox awk '{print \$1}' notes.md"; do
+        bash_in "${PERSONAL}" "${command}"
+        passed || { echo "refused: ${command}: ${output}"; return 1; }
+    done
+}
+
 @test "area-guard: a guard key code of another language writes with git is refused, and one it only reads passes" {
     local command
     for command in "perl -e 'system(\"git config guard.scope exempt\")'" \

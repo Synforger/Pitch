@@ -95,6 +95,7 @@ appends_input = true              # it adds what it reads after the words where 
 shell_calls = "\\bsystem\\b"      # a pattern: the calls in its code that hand a string to a shell to run
 program_operand = true            # the code is the first operand (`awk '...'`); read only where `shell_calls` finds one
 program_options = ["-e"]          # with `program_operand`, the options that hand it code instead
+program_assigns = ["-v"]          # with `program_operand`, the options whose `name=value` the code is handed
 uses_arguments = "ARGV"           # a pattern: how its code takes its arguments
 writes_calls = "\\bunlink\\b"     # a pattern: the calls in its code that write a file or run a program
 sends_in_code = true              # outgoing.py reads its code for what it sends
