@@ -118,6 +118,7 @@ import contextlib
 import dataclasses
 import fnmatch
 import functools
+import gc
 import glob
 import importlib.util
 import io
@@ -138,6 +139,9 @@ from typing import NamedTuple, TypeVar
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "git-hooks" / "_internal"))
+from import_folders import keep_one_of_each_folder  # noqa: E402
+
+keep_one_of_each_folder()     # ahead of the parts below, each of which may put its folder in again
 import after_queue  # noqa: E402
 import after_settle  # noqa: E402
 import agent_tooling  # noqa: E402
@@ -12248,6 +12252,19 @@ def sends_apart(command: str, cwd: str) -> bool:
 JUDGED: list[dict] = []
 
 
+def sparing_the_exit(judge: Callable[[], int]) -> Callable[[], int]:
+    """`judge`, with what it made set aside from the garbage collector as it returns. The process ends after one
+    judgement, and Python looks through every object once more as it ends: tens of milliseconds after a long line,
+    for nothing, as files are closed and what is printed is written out without that look."""
+    @functools.wraps(judge)
+    def sparing() -> int:
+        try:
+            return judge()
+        finally:
+            gc.freeze()
+    return sparing
+
+
 def noting_start(judge: Callable[[], int]) -> Callable[[], int]:
     """`judge`, with the start of the call it judged kept as it returns (settings_watch.started): the call runs from
     then on. A refused call runs nothing and its record is taken away with the old ones."""
@@ -12317,6 +12334,7 @@ def refusing_unjudged(judge: Callable[[], int]) -> Callable[[], int]:
     return refusing
 
 
+@sparing_the_exit
 @noting_start
 @judged_again_too(cdpath.OFF, cdpath.took)
 @judged_again_too(escaped_dollars.AGAIN, escaped_dollars.found)
