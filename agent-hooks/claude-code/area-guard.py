@@ -194,7 +194,7 @@ import refusal_hints  # noqa: E402
 import remote_runs  # noqa: E402
 import line_links  # noqa: E402
 import relative_links  # noqa: E402
-from path_forms import holds, holds_as_written, holds_below, line_holds, remembering, resolved  # noqa: E402
+from path_forms import holds, holds_as_written, holds_below, line_holds, remembering, resolved, told  # noqa: E402
 import boundary_keys  # noqa: E402
 import carried_text  # noqa: E402
 import container_commands  # noqa: E402
@@ -301,10 +301,18 @@ GIT_SEND = re.compile(r"\bgit\b[^|;&]*?\s(commit|push)\b")
 
 
 def real(path: str | Path, base: str | None = None) -> Path:
-    p = Path(os.path.expanduser(os.path.expandvars(str(path))))
+    """Where `path`, read from `base` when it is not from the root, leads. A command names the same few paths over and
+    over, so one judgement asks once for the same words (path_forms.remembering)."""
+    kept, words = told(), (str(path), base)
+    if kept is not None and (found := kept.get(words)) is not None:
+        return found
+    p = Path(os.path.expanduser(os.path.expandvars(words[0])))
     if not p.is_absolute() and base:
         p = Path(base) / p
-    return resolved(p)
+    found = resolved(p)
+    if kept is not None and p.is_absolute():
+        kept[words] = found
+    return found
 
 
 def corpus_module():
@@ -2972,7 +2980,12 @@ def rebinds(code: str, name: str) -> bool:
     them), it may whenever the name stands anywhere but inside an expansion (`$X`, `${X:-…}`) or among
     the words echo prints, whenever it runs other code in this shell (source, `.`, eval, exec, put
     after builtin or command too), and when a default assigns it (`${X:=…}`). Code that cannot be
-    split may."""
+    split may. Asked once for the same code and name while a line is judged: a script is split for each."""
+    return calls.once_for_the_line(("rebinds", code, name), lambda: _rebinds(code, name))
+
+
+def _rebinds(code: str, name: str) -> bool:
+    """rebinds, worked out."""
     word = re.escape(name)
     if re.search(rf"\$\{{{word}:?=", code):
         return True
@@ -7335,8 +7348,16 @@ def named_outside_clone(name: str, folders: Sequence[Path]) -> bool:
     return not any(in_guard_clone(real(os.path.expanduser(name), str(folder))) for folder in folders)
 
 
+def named_in_clone(name: str, folders: Sequence[Path]) -> bool:
+    """Whether the folder a git call names, spelled out, lies in a deployed clone of the guard from any folder the
+    call may run in."""
+    return not (UNKNOWN.search(name) or GLOB.search(name)) \
+        and any(in_guard_clone(real(os.path.expanduser(name), str(folder))) for folder in folders)
+
+
 def clone_git_refusal(command: str, cwd: str) -> str | None:
-    """Why a command's git changes a deployed clone of the guard (`deployed_clones`), or None: a git that runs
+    """Why a command's git changes a deployed clone of the guard (`deployed_clones`), or None: a `git clone` that
+    names a folder in one, wherever it runs, a git that runs
     in one (`-C`, `--git-dir`, `--work-tree`, `GIT_DIR`, `GIT_WORK_TREE`, `cd`) and changes what the guard runs
     from or what its deployment reads, one that runs in a worktree of one and changes what the worktree
     shares with it (clone_git.clone_git_change), and a push whose destination is one or a worktree of one
@@ -7348,6 +7369,9 @@ def clone_git_refusal(command: str, cwd: str) -> str | None:
     injected = gives_git_config(command)
     for places, sub, rest, settings in send_places(command, cwd)[4]:
         folders = [real(place) for place in places]
+        if sub == "clone" and (into := next((each for each in clone_git.clone_folders(rest)
+                                             if named_in_clone(each, folders)), None)):
+            return f"git clone into the guard's clone ({into})"
         if any(in_guard_clone(folder) for folder in folders):
             where, worktree = "the guard's clone", False
         elif any(clone_of_worktree(folder) for folder in folders):
@@ -8565,7 +8589,9 @@ def _send_places(command: str, cwd: str, depth: int, given: tuple[tuple[str, str
                         git_dirs.append(real(given_to, str(here)))
                         place = unknown(given_to, place)
             if sub and not place:
-                git_calls.append(((repo, *git_dirs), sub, tuple(rest), (*settings, *sorted(under))))
+                # a clone checks out into a work tree it is told, and writes the config of a common dir it is given
+                told = ("a work tree or common dir",) if sub == "clone" and (work_tree or common_dirs) else ()
+                git_calls.append(((repo, *git_dirs), sub, tuple(rest), (*settings, *sorted(under), *told)))
                 new.add_call((repo, *git_dirs), settings, sub, rest)
             elif sub:
                 new.add_outside(f"git {sub} in a folder only known as it runs ({place})")

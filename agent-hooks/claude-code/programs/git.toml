@@ -139,9 +139,19 @@ options = [
   "--tag-name-filter", "--tree-filter",
 ]
 
+# `-u` is this option for `clone` alone: for a fetch it is `--update-head-ok`, which takes no value.
 [[runs_lines]]
-subcommands = ["clone", "fetch", "ls-remote", "pull"]
+subcommands = ["clone"]
+options = ["-u", "--upload-pack"]
+valued_letters = "bcjo"
+
+[[runs_lines]]
+subcommands = ["fetch", "ls-remote", "pull"]
 options = ["--upload-pack"]
+
+[[runs_lines]]
+subcommands = ["archive"]
+options = ["--exec"]
 
 [[runs_lines]]
 subcommands = ["push"]
