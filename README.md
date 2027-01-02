@@ -4116,6 +4116,13 @@ over. Once it has run 5 s
 (`GUARD_LOOK_RUN_S`) with a sheet of another session waiting, it begins no other group of checks. With nothing carried,
 a sheet cut off twice is told to its session.
 
+**How long a look took.** A look of a worker that takes more than 2 s (`GUARD_LOOK_CLOCK_S`) leaves one line of
+JSON in `<marks folder>/behind/looks.jsonl`: the seconds of its walks, git calls, word scan, key scan, comparison
+with documents, telling and the look at the files left for the operator, how many files it found, judged and took
+over, how many were judged because their repository holds a commit at no remote, and the size and extension of the
+largest. No path, command, area or session is in it. A file of more than 1 MiB is set aside as `looks.jsonl.old`, in
+place of the one before. A look made in front of a call is not timed, and what a look tells does not change.
+
 What each changed file is held to:
 
 | Kind | Told when |
