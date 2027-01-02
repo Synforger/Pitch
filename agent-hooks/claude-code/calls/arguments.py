@@ -101,6 +101,8 @@ SET_ANOTHER_WAY = (r"\b(?:for|select)\s+{name}(?!\w)"
                    r"|\s-v\s+{name}(?!\w)|(?<![\w$]){name}\+=")
 #: What moves a script's words on, or takes them where the text does not say.
 MOVES_WORDS = re.compile(r"\bshift\b")
+#: What may hand code its positional parameters otherwise than the words it is run with.
+HANDS_ANOTHER_WAY = re.compile(r"sh\b[^\n;|&]*?\s-[A-Za-z]*c(?!\S)|\bset\s+(?:--|[^-+\s;|&])|\bshift\b|\bgetopts\b")
 #: A line that names awk, whose `$0` and `$1` are awk's own.
 AWK = re.compile(r"\bawk\b")
 #: A function a script defines: its `$1` is the function's own.
@@ -557,13 +559,22 @@ def _given(text: str, words: list[str]) -> str:
     return POSITIONAL.sub(fill, QUOTED_EACH.sub(lambda _: " ".join(_spelled(word) for word in words), text))
 
 
-def without_handed_defaults(text: str, words: Sequence[str]) -> str:
-    """The script with the default of each positional parameter `words` hand it a word for left out (`${1:-x}` as
-    `${1}`): there the default is not what the parameter gives. As it is where its words may be moved or set anew."""
-    if not words or MOVES_WORDS.search(text) or UNREADABLE.search(text) or DEFINES_FUNCTION.search(text):
+def with_unhanded_defaults(text: str, words: Sequence[str]) -> str:
+    """Shell code with the default of each positional parameter it may hold no word for written in its place
+    (`${1:-x}` as `x`). It holds one for sure where the word and each before it are handed as written: one the shell
+    fills in may be empty, or no word at all. As it is where a function, a shell's `-c`, `set` or `shift` may hand it
+    words another way."""
+    if HANDS_ANOTHER_WAY.search(text) or DEFINES_FUNCTION.search(text):
         return text
-    return POSITIONAL.sub(lambda found: f"${{{found['braced']}}}" if found["default"] is not None
-                          and int(found["braced"]) <= len(words) and words[int(found["braced"]) - 1] else found[0], text)
+
+    def read(found: re.Match[str]) -> str:
+        if found["default"] is None:
+            return found[0]
+        before = words[:int(found["braced"])]
+        held = len(before) == int(found["braced"]) and before[-1] and not any("$" in one or "`" in one for one in before)
+        return found[0] if held else found["default"]
+
+    return POSITIONAL.sub(read, text)
 
 
 def _folders_worked_out(text: str) -> str:

@@ -4263,6 +4263,8 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
     spelled = command if certain else shell_assignments.spelled_out(command)
     values_differ = not certain and (spelled != command or shell_assignments.gives_words(command))
     written_line = spell_home(in_run_order(spelled if again else command))
+    if not depth and not of_file:       # the shell a line is typed in holds no positional parameter
+        written_line = calls.arguments.with_unhanded_defaults(written_line, ())
     fresh_temporary = fresh_temporary and not re.search(r"\bTMPDIR\b", command)
     follow = reached is not None and reached.unread is not None
     if fresh_temporary:
@@ -4703,8 +4705,9 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                             if narrow_own and source in reading.imported and source.file and guard_source(source.file):
                                 own_read = frozenset(name for each in reading.imported if each.file
                                                      for name in (each.file.stem, each.file.parent.name))
-                            handed_to = calls.arguments.without_handed_defaults(source.text, source.arguments)
-                            for text in in_environment(source.program, handed_to, ahead):
+                            ran = calls.arguments.with_unhanded_defaults(source.text, source.arguments) \
+                                if SHELL_CODE.fullmatch(source.program) else source.text
+                            for text in in_environment(source.program, ran, ahead):
                                 handed_code(source.program, text, here, from_file=True, look_in=look_in,
                                             file=str(source.file) if source.file else None,
                                             on_disk=not source.written_by_command, own_read=own_read)

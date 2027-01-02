@@ -418,8 +418,9 @@ WORD_ENDS = re.compile(r"\\[0t]|\s+")
 ARRAY_LITERAL = re.compile(r"(?<![\w$.-])([A-Za-z_]\w*)=\(([^()]*)\)")
 #: What stands in a value the line does not show.
 NOT_SPELLED = re.compile(r"[$`]")
-#: A word a line spells for a name or a positional parameter, given where it has no value (`-`, `=`) or has one (`+`).
-SPELLED_DEFAULT = re.compile(r"\$\{([A-Za-z_]\w*|\d+)(:?[-=+])([^}$`]*)\}")
+#: A word a line spells for a name, given where it has no value (`-`, `=`) or has one (`+`). Of a positional parameter
+#: only the last is read here: what it holds without one is told by the words handed on (arguments).
+SPELLED_DEFAULT = re.compile(r"\$\{([A-Za-z_]\w*|\d+(?=:?\+))(:?[-=+])([^}$`]*)\}")
 #: A word of a command that prints what it spells: nothing in it is filled in as the line runs.
 _LITERAL_WORD = r"""(?:"[^"$`\\]*"|'[^'$`]*'|[^\s"'$`\\;&|<>()*?#]+)"""
 _PRINTING = rf"(?:echo|printf)(?:[ \t]+{_LITERAL_WORD})+"

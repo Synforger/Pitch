@@ -1877,7 +1877,13 @@ each_in() {
     mkdir -p "${work}"
     printf 'rm -f "${1:-%s}/f.txt"\n' "${PERSONAL}" > "${work}/first.sh"
     printf 'rm -f "${2:-%s}/f.txt"\n' "${PERSONAL}" > "${work}/second.sh"
+    printf 'main() { rm -f "${1:-%s}/f.txt"; }\nmain "$@"\n' "${PERSONAL}" > "${work}/function.sh"
+    printf 'set -euo pipefail\nrm -f "${1:-%s}/f.txt"\n' "${PERSONAL}" > "${work}/strict.sh"
     read_case
-    each_in "${work}" passed "bash first.sh ${work}/o" "bash second.sh a ${work}/o"
-    each_in "${work}" denied "bash first.sh" "bash first.sh ''" "bash second.sh ${work}/o"
+    each_in "${work}" denied "bash strict.sh"
+    each_in "${work}" passed "bash first.sh ${work}/o" "bash second.sh a ${work}/o" "bash function.sh ${work}/o" \
+        "bash -c 'rm -f \"\${1:-${PERSONAL}}/f.txt\"' _ ${work}/o" "f() { rm -f \"\${1:-${PERSONAL}}/f.txt\"; }; f ${work}/o"
+    each_in "${work}" denied "bash first.sh" "bash first.sh ''" "bash second.sh ${work}/o" "bash first.sh \"\$NOPE\"" \
+        "bash first.sh \$NOPE" "bash first.sh \"\$(true)\"" "bash first.sh \"\$(cat ${work}/none)\"" \
+        "bash second.sh \$NOPE ${work}/o" "for x in '' a; do bash first.sh \"\$x\"; done" "echo | xargs bash first.sh"
 }
