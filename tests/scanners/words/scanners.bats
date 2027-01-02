@@ -1609,3 +1609,14 @@ TABLE
     [[ "${output}" == *"reading the origin address failed"* ]] || { echo "${output}"; return 1; }
     [ ! -e "${record}" ]
 }
+
+# --- anon-fix.sh --dry-run ------------------------------------------------------
+
+@test "anon-fix: a dry run says how many rules there are and shows none of them" {
+    mk_repo other
+    echo "clean" > more.txt && git add more.txt && commit_bypassing_hooks "feat: more"
+    run bash "${GUARD_ROOT}/scanners/words/anon-fix.sh" --range HEAD~1..HEAD --dry-run
+    [ "$status" -eq 0 ] || { echo "${output}"; return 1; }
+    [[ "$output" == *"1 regex rules"* ]]
+    [[ "$output" != *"${SENTINEL}"* ]]
+}
