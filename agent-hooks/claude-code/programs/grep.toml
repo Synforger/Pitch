@@ -4,6 +4,7 @@ names = ["grep", "egrep", "fgrep"]
 [[reads]]
 operand = "all"
 only = true
+writes_nothing = true
 
 [[reads]]
 searches = true

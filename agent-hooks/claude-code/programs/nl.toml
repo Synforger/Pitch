@@ -4,3 +4,4 @@ names = ["nl"]
 [[reads]]
 operand = "all"
 only = true
+writes_nothing = true

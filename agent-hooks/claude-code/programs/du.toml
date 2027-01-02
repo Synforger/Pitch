@@ -4,6 +4,7 @@ names = ["du", "gdu"]
 [[reads]]
 operand = "all"
 only = true
+writes_nothing = true
 
 # A line for every folder under the ones given, unless it tells the totals alone.
 [[walks]]
