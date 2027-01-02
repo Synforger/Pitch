@@ -12291,30 +12291,38 @@ ROOT_WORD = re.compile(r"(?:--?[\w-]*=?|\w+=)?/+(?:\./*)*")
 ELEVATING_IN_CODE = re.compile(r"(?<![\w.-])(?:sudo|doas|pkexec)(?![\w.-])|with administrator privileges")
 
 
-def run_words(command: str, cwd: str, depth: int = 0) -> Iterator[tuple[str, str]]:
-    """(the word, the folder) for each word and redirect target of a command line, of the lines it hands to a shell
-    and of the shell scripts it runs, their comment lines left out."""
-    for line, _ in lines_handed_to_shells(command):
-        for words, redirects, _, _ in read_steps(split_heredocs(line)[0], written=line):
-            yield from ((word, cwd) for word in (*words, *(target for _, target in redirects)))
+def lines_run(command: str, cwd: str, depth: int = 0) -> Iterator[tuple[str, str]]:
+    """(the line, the folder) for a command line and for each shell script it runs, one inside another, their comment
+    lines left out."""
+    yield command, cwd
     for program, code, here in ran_scripts(command, cwd) if depth < NESTED else []:
         if SHELL_CODE.fullmatch(program):
             lines = "\n".join(line for line in code.splitlines() if not line.lstrip().startswith("#"))
-            yield from run_words(lines, here, depth + 1)
+            yield from lines_run(lines, here, depth + 1)
+
+
+def words_of_lines(command: str, cwd: str) -> Iterator[tuple[str, str]]:
+    """(the word, the folder) for each word and redirect target of a command line and of the lines it hands to a
+    shell."""
+    for line, _ in lines_handed_to_shells(command):
+        for words, redirects, _, _ in read_steps(split_heredocs(line)[0], written=line):
+            yield from ((word, cwd) for word in (*words, *(target for _, target in redirects)))
 
 
 def root_reached(command: str, cwd: str) -> tuple[bool, bool]:
     """(whether the command may run something as another user, whether it names `/` itself as a place): by the words
-    it, its shell scripts and the command lines its Python code runs are made of, by the code it hands to another
-    language, and by what Python writes (composed_paths). A `/` that stands in code only as a string (a text split or
-    matched by it) is no place."""
+    of the command, of its shell scripts and of the command lines the Python code they hand on runs, by the code they
+    hand to another language, and by what Python writes (composed_paths). A `/` that stands in code only as a string
+    (a text split or matched by it) is no place."""
     elevated = into = False
-    words = list(run_words(command, cwd))
-    for program, code, here in handed_code(command, cwd):
-        elevated = elevated or bool(ELEVATING_IN_CODE.search(code))
-        if calls.language_of(program) == "python":
-            for line in code_writes.python.commands_run(code):
-                words += run_words(line, here)
+    words: list[tuple[str, str]] = []
+    for line, there in lines_run(command, cwd):
+        words += words_of_lines(line, there)
+        for program, code, here in handed_code(line, there):
+            elevated = elevated or bool(ELEVATING_IN_CODE.search(code))
+            if calls.language_of(program) == "python":
+                for run in code_writes.python.commands_run(code):
+                    words += words_of_lines(run, here)
     for word, here in words:
         elevated = elevated or os.path.basename(word) in ELEVATING
         into = into or bool(ROOT_WORD.fullmatch(word)) or ".." in word and str(real(word, here)) == os.sep

@@ -101,6 +101,23 @@ says() {
     done
 }
 
+@test "after places: code a shell script hands on keeps / and the places as code on the line does" {
+    printf 'python3 - <<EOF\nimport subprocess\nsubprocess.run(["tar", "-C", "/", "-xf", "a.tar"])\nEOF\n' \
+        > "${H}/work/pyroot.sh"
+    printf 'bash pyroot.sh\n' > "${H}/work/nest-py.sh"
+    printf 'python3 - <<EOF\nimport subprocess\nsubprocess.run(["sudo", "tee", "/guard-no-such-name/x"])\nEOF\n' \
+        > "${H}/work/pysudo.sh"
+    printf 'node -e "require(\\"child_process\\").execSync(\\"echo a | sudo tee /guard-no-such-name/x\\")"\n' \
+        > "${H}/work/nodesudo.sh"
+    says 'bash pyroot.sh' ROOT
+    says 'bash nest-py.sh' ROOT
+    local script
+    for script in pysudo.sh nodesudo.sh; do
+        places "${H}/work" "bash ${script}"
+        [[ "${output}" == *"guard-no-such-name"* ]] || { echo "not looked at: ${script}: ${output}"; false; }
+    done
+}
+
 @test "after places: where this user writes /, every place is kept" {
     places "${H}/work" 'echo a > /guard-no-such-name/x' as-root
     [[ "${output}" == *"MISSING /guard-no-such-name/x"* ]] || { echo "${output}"; false; }
