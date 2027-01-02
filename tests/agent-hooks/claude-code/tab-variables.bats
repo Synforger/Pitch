@@ -72,6 +72,14 @@ judged() {
         "python3 -c 'import os,subprocess; subprocess.run([\"tabs\",\"deck\"], env={**os.environ, \"PWA_SID\": \"${OTHER}\"})'"
 }
 
+@test "tab variables: the change is found in a script, and in a script that script runs" {
+    printf 'export PWA_SID=%s\ntabs deck mine\n' "${OTHER}" > "${REPO}/inner.sh"
+    printf 'bash inner.sh\n' > "${REPO}/outer.sh"
+    judged denied \
+        "bash inner.sh" \
+        "bash outer.sh"
+}
+
 @test "tab variables: taking the id away, and changing the parent's id or the child mark, are refused" {
     judged denied \
         "unset PWA_SID; tabs deck mine" \

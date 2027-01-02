@@ -11591,8 +11591,8 @@ def started_by(command: str, cwd: str, starts: Callable[[list[str]], str | None]
 def tab_refusal(command: str, cwd: str) -> str | None:
     """Why a Bash command runs the client's `tabs` under a changed variable of the tab (tab_variables), or None. Every
     command the line runs is read (started_by): a shell's `-c`, a script, the command lines code runs."""
-    codes = [code for _, code, _ in ran_scripts(command, cwd)]
-    if not any(map(tab_variables.MENTIONED.search, [command, *codes])):
+    # a script the line runs may run another that moves one, so only a line with neither is left unread
+    if not tab_variables.MENTIONED.search(command) and not ran_scripts(command, cwd):
         return None
 
     def fill(word: str) -> str:
