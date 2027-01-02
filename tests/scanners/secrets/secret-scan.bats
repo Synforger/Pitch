@@ -364,9 +364,11 @@ listed() { printf '{"name":"source%s","source":{"url":"https://x.example/a","%s"
     printf '{"name":"source%s","commit":"%s","value":"%s"}\n' graph "${HEX}" "${HEX}" > 4.json
     listed commit "${FAKE_KEY}" > 5.json
     printf 'source%s commit: %s\n' graph "${HEX}" > 6.json
-    run python3 "${SCAN}" 1.json 2.json 3.json 4.json 5.json 6.json
+    # a user and a password, each in quotes of its own, are no field of JSON
+    printf 'curl -u "auto-commit":"%s" https://source%s.example/x\n' "${HEX}" graph > 7.json
+    run python3 "${SCAN}" 1.json 2.json 3.json 4.json 5.json 6.json 7.json
     [ "$status" -eq 1 ]
-    for n in 1 2 3 4 5 6; do [[ "${output}" == *"${n}.json:1:"* ]] || { echo "not told: ${n}: ${output}"; return 1; }; done
+    for n in 1 2 3 4 5 6 7; do [[ "${output}" == *"${n}.json:1:"* ]] || { echo "not told: ${n}: ${output}"; return 1; }; done
 }
 
 # stored <field> <value> — one field of a JSON object. The hash is put in as the test runs: written out, these lines are
