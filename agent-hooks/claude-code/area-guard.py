@@ -12219,11 +12219,18 @@ def written_places(tool: str, args: dict, cwd: str, argument_writes: list[Path])
     return joined_places(list(dict.fromkeys(places)), command, cwd)
 
 
+def only_below_root(place: Path) -> bool:
+    """Whether nothing on the way to `place` is there but `/`."""
+    there = next((each for each in (place, *place.parents) if os.path.lexists(each)), None)
+    return there is None or there == Path(there.anchor)
+
+
 def joined_places(places: list[tuple[Path | None, bool]], command: str, cwd: str) -> list[tuple[Path | None, bool]]:
     """`places` with each one read off a string that Python adds to a word it is handed (`root + "/name"`,
-    handed_joins) replaced by the path the code composes of the two, or by a place not said (None) where the line
-    does not tell the word. One the line or its code also spells by itself stays, and so does one whose sum the
-    guard cannot compose: nothing is taken from the look with nothing to stand for it."""
+    handed_joins) given beside it the path the code composes of the two, or a place not said (None) where the line
+    does not tell the word. The string's own place is taken away only where a look there would walk `/` itself
+    (`only_below_root`): anywhere else another part of the command may write at that very place. It stays too where
+    the line or its code also spells it by itself, and where the guard cannot compose the sum."""
     added: dict[Path, list[Path | None]] = {}
     alone: set[Path] = set()                # what the code composes without the words
     rests: list[tuple[str, str]] = []       # (code without those strings, the folder it runs in)
@@ -12259,7 +12266,7 @@ def joined_places(places: list[tuple[Path | None, bool]], command: str, cwd: str
                    for path, here, _, _ in composed_paths(command, cwd, writes=True, launched=True))
     kept: list[tuple[Path | None, bool]] = []
     for place, deep in places:
-        if place not in added or place in spelled:
+        if place not in added or place in spelled or not only_below_root(place):
             kept.append((place, deep))
         kept += [(None, True) if whole is None else (whole, not path_checks.is_file(whole, untold=False))
                  for whole in added.get(place, ())]

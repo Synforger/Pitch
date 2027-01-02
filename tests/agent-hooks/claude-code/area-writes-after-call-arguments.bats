@@ -86,6 +86,28 @@ PY
     done
 }
 
+@test "after-call: a string added to a handed word is still looked at where a folder on its way is there, whoever writes it" {
+    local place command
+    place="$(cd -P "${BATS_TEST_TMPDIR}" && pwd)/elsewhere/out.txt"
+    mkdir -p "$(dirname "${place}")"
+    printf '%s\n' 'import sys' 'root = sys.argv[1]' "open(root + \"${place}\", \"w\")" > "${TOOL}/join.py"
+    printf '%s\n' "echo kept > ${place}" > "${TOOL}/write.sh"
+    printf '%s\n' 'python3 join.py "$1"' "echo kept > ${place}" > "${TOOL}/both.sh"
+    printf '%s\n' "open(F, '>', '${place}'); print F 'kept';" > "${TOOL}/write.pl"
+    printf '%s\n' "File.write('${place}', 'kept')" > "${TOOL}/write.rb"
+    printf '%s\n' 'import subprocess' "subprocess.run(\"echo kept > ${place}\", shell=True)" > "${TOOL}/sub.py"
+    cat "${TOOL}/join.py" "${TOOL}/sub.py" > "${TOOL}/same.py"
+    for command in "python3 join.py ${H}/out; bash write.sh" "bash both.sh ${H}/out" \
+                   "python3 join.py ${H}/out; perl write.pl" "python3 join.py ${H}/out; ruby write.rb" \
+                   "python3 join.py ${H}/out; python3 sub.py" "python3 same.py ${H}/out" \
+                   'python3 join.py "$NOWHERE"'; do
+        before "${command}"
+        passed
+        run looked
+        grep -qxF "${place}" <<< "${output}" || { echo "no longer looked at: ${command}: ${output}"; false; }
+    done
+}
+
 @test "after-call: a path a script also spells by itself is still looked at" {
     printf '%s\n' 'import sys' 'root = sys.argv[1]' 'for name in ("a",):' \
         '    getattr(open(root + "/_common", "w"), "write")(open("/_common").read())' > "${TOOL}/both.py"
