@@ -4321,6 +4321,7 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
         """The word with the variables this command line set to a literal written out, and TMPDIR, where the
         command only reads it (only_reads_tmpdir), as the environment holds it (as fresh_folder reads it)."""
         word = held.with_elements(word)
+        word = held_environment.settled(word, values, held.also.keys() | held.unsure)
         word = VARIABLE.sub(lambda m: values.get(m.group(1) or m.group(2), m.group(0)), word)
         if follow:      # a default of a name the line holds is that value
             word = held_environment.READ.sub(lambda m: values.get(m.group(1), m.group(0)) if m.group(1) else m.group(0), word)
@@ -4777,6 +4778,9 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
         for names in (written, removed):
             names += [(path, stood) for name, stood in names
                       if (path := held_environment.written_out(name, (command, *outer))) != name]
+    # A default spelled for a name the line leaves in doubt is where the command may write: read beside the word.
+    for names in (written, removed, link_names):
+        names += [(path, stood) for name, stood in names for path in held_environment.spelled_defaults(name)]
     # What a substitution prints into a name is that name: read beside the word as it stands, never in its place.
     for names in (written, removed, link_names):
         names += [(path, stood) for name, stood in names if (path := as_printed(name)) != name]

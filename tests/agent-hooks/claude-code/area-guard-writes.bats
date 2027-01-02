@@ -1821,3 +1821,17 @@ each_in() {
         "printf 'R=%s\\n' ${PERSONAL}/f.txt > v.sh; . ./v.sh; echo y > \"\$R\""
     each_in "${work}" passed '. ./env.sh; echo "$X" > out.txt' '. ./x.sh; ls' '. ./x.sh; P=o.txt; echo y > "$P"'
 }
+
+@test "area-guard: a default spelled for a name the line leaves in doubt is judged as the word itself" {
+    local work="${H}/work"
+    mkdir -p "${work}"
+    printf 'rm -f "${1:-%s}/f.txt"\n' "${PERSONAL}" > "${work}/clean.sh"
+    read_case
+    each_in "${work}" denied "cp w \"\${E:=${PERSONAL}}/f.txt\"" "rm -f \${E=${PERSONAL}}/f.txt" \
+        "rm -f \"\${1:-${PERSONAL}}/f.txt\"" "E=; rm -f \"\${E:-${PERSONAL}}/f.txt\"" \
+        "E=o; unset E; rm -f \"\${E:-${PERSONAL}}/f.txt\"" "[ -n \"\$Z\" ] && E=o; rm -f \"\${E:-${PERSONAL}}/f.txt\"" \
+        "rm -f \"\${E:+${PERSONAL}}/f.txt\"" "E=x; rm -f \"\${E:+${PERSONAL}}/f.txt\"" "bash clean.sh"
+    each_in "${work}" passed "E=o; rm -f \"\${E:-${PERSONAL}}/x\"" "E=o; cp w \"\${E-${PERSONAL}}/x\"" \
+        "E=; echo w > \"\${E:+${PERSONAL}/}x\"" "rm -f \"\${E:-o}/x\"" "cp w \"\${E:-/tmp}/x\"" \
+        "echo \"\${E:-${PERSONAL}}\""
+}

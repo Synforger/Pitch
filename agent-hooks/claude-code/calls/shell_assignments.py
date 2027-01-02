@@ -418,6 +418,8 @@ WORD_ENDS = re.compile(r"\\[0t]|\s+")
 ARRAY_LITERAL = re.compile(r"(?<![\w$.-])([A-Za-z_]\w*)=\(([^()]*)\)")
 #: What stands in a value the line does not show.
 NOT_SPELLED = re.compile(r"[$`]")
+#: A word a line spells for a name or a positional parameter, given where it has no value (`-`, `=`) or has one (`+`).
+SPELLED_DEFAULT = re.compile(r"\$\{([A-Za-z_]\w*|\d+)(:?[-=+])([^}$`]*)\}")
 #: A word of a command that prints what it spells: nothing in it is filled in as the line runs.
 _LITERAL_WORD = r"""(?:"[^"$`\\]*"|'[^'$`]*'|[^\s"'$`\\;&|<>()*?#]+)"""
 _PRINTING = rf"(?:echo|printf)(?:[ \t]+{_LITERAL_WORD})+"
@@ -566,6 +568,7 @@ class HeldValues:
         self.commands = commands
         self.values: dict[str, str] = {}
         self.also: dict[str, tuple[str, ...]] = {}
+        self.unsure: set[str] = set()       # names a command that may not run was first to give a value
         self.arrays: dict[str, list[str]] = {}
         self.picked: dict[str, str] = {}    # the element each use of an array stands for in this round of each_value
         # a loop's variable: (what it held, what `$name` runs where it stands for the program), see runs_of
@@ -717,11 +720,14 @@ class HeldValues:
             if body is not None:
                 body.own.add(name)
         if (own or maybe) and self._conditional(at):
-            if name in self.values:
+            if name not in self.values:
+                self.unsure.add(name)
+            else:
                 beside = tuple(dict.fromkeys((*self.also.get(name, ()), self.values[name])))
                 self.also[name] = beside if own or weigh is None else _let_go(beside, weigh)
         else:
             self.also.pop(name, None)
+            self.unsure.discard(name)
         if name in self.arrays:
             self._replaced[name] = self.arrays.pop(name)
         self._runs.pop(name, None)     # the lines a loop gave it, whatever it is given now
