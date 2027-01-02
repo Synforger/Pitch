@@ -51,15 +51,16 @@ QUOTED_EACH = re.compile(r'"\$(?:@|\{@\})"')
 #: A word that needs no quoting wherever it stands in a command line.
 PLAIN_WORD = re.compile(r"[\w@%+=:,./~-]+")
 #: `shift` or `shift 2` standing at the head of a line, alone or ahead of a `;`.
-SHIFT_LEADS = re.compile(r"\s*shift(?:[ \t]+(\d+))?[ \t]*(?:;|$)")
+SHIFT_LEADS = re.compile(r"[ \t]*shift(?:[ \t]+(\d+))?[ \t]*(?:;|$)")
 #: A line of a script that only sets names, `local a=$1 b="$2"`, `c=$3; d=x`, `set -e`, and that cannot fail: a shell
 #: drops the rest of a line, a `shift` in it too, where a name may not be set or an expansion is none (`${x!}`, `$[1/0]`).
+#: A name all in capitals is none of these: a shell's own, which may be set to nothing or not at all, are spelled so.
 _HELD = r"""\$(?:\w+|[@*#?]|\{\w+(?::?[-+][^}"'`\\$(){\n]*)?\})"""
 _VALUE = rf"""(?:"(?:{_HELD}|[^"`\\$\n])*"|'[^'\n]*'|{_HELD}|[^\s"'`\\();&|<>#$])*"""
-_NAME = r"(?!(?:UID|EUID|PPID|BASHOPTS|SHELLOPTS|BASH_VERSINFO|argv|ARGC|status)\b)[A-Za-z_]\w*"
+_NAME = r"(?!(?:[A-Z0-9_]+|argv|status)\b)[A-Za-z_]\w*"
 _SETS = rf"(?:(?:local|declare|typeset|export)(?:[ \t]+{_NAME}(?:={_VALUE})?)+|{_NAME}={_VALUE}(?:[ \t]+{_NAME}={_VALUE})*" \
         r"|set[ \t]+-[a-z]+(?:[ \t]+pipefail)?)"
-ONLY_SETS = re.compile(rf"[ \t]*(?:{_SETS}(?:[ \t]*;[ \t]*{_SETS})*[ \t]*;?[ \t]*)?(?:(?:^|(?<=[\s;]))#.*)?")
+ONLY_SETS = re.compile(rf"[ \t]*(?:{_SETS}(?:[ \t]*;[ \t]*{_SETS})*[ \t]*;?[ \t]*)?(?:(?:^|(?<=[ \t;]))#.*)?")
 #: Such a line with a `shift` behind it. Where all ahead of it is such lines, the shift surely runs, and once.
 SHIFT_ENDS = re.compile(rf"(?P<sets>[ \t]*{_SETS}(?:[ \t]*;[ \t]*{_SETS})*)[ \t]*;[ \t]*shift(?:[ \t]+(?P<by>\d+))?[ \t]*;?[ \t]*")
 #: A word the shell may make none or several of, or the mark such a word is given (function_calls._bodies).
@@ -724,7 +725,8 @@ def _without_shifts(code: str, words: list[str], keep_escaped: bool) -> tuple[st
     depth, left, out, inside = 0, list(words), [], False
     opening = not any(map(NOT_ONE_WORD.search, words))      # only names were set so far, and each word is one for sure
     before = ""
-    for line in code.splitlines():
+    # a line ends where the shell ends it: splitlines() also cuts at a form feed or a carriage return in a comment
+    for line in code.removesuffix("\n").split("\n"):
         shifted, ahead, before = False, before, before + line + "\n"
         if opening and (ends := SHIFT_ENDS.fullmatch(line)) and int(ends["by"] or 1) <= len(left):
             out.append(_filled(ends["sets"], left, keep_escaped))

@@ -375,10 +375,24 @@ setup_script() {
     for body in $'[ -e x ] && kept=$1; shift 3\nrm "$1"' $'if [ -e x ]; then\nkept=$1; shift\nfi\nrm "$1"' \
                 $'kept=$1 # one; shift\nrm "$1"' $'kept=$1; shift 3\nrm "$1"' \
                 $'readonly kept=x\nkept=$1; shift\nrm "$1"' $'UID=7; shift\nrm "$1"' $'kept=${x!}; shift\nrm "$1"' \
-                $'kept=$[1/0]; shift\nrm "$1"'; do
+                $'kept=$[1/0]; shift\nrm "$1"' $'OPTIND=$1; shift\nrm "$1"' $'HISTCMD=1/0; shift\nrm "$1"' \
+                $'SRANDOM=1/0; shift\nrm "$1"' $'GROUPS=$1; shift\nrm "$1"' $'FUNCNAME=$1; shift\nrm "$1"' \
+                $'BASH_SOURCE=$1; shift\nrm "$1"'; do
         init_script "${body}"
         bash_in "${PERSONAL}" "bash init.sh ${held} ${free}"
         denied || { echo "passed: ${body}: ${output}"; return 1; }
+    done
+}
+
+# A shell ends a line at a line break alone: a form feed, a carriage return or U+2028 leaves what follows in the comment.
+@test "area-guard: a shift in a comment behind a form feed, a carriage return or U+2028 is not run" {
+    local held="${GUARD_CONFIG_DIR}/areas.txt" free="${H}/scratch/old" mark body
+    for mark in $'\f' $'\r' $'\xe2\x80\xa8'; do
+        for body in "# x${mark}"$'kept=$1; shift\nrm "$1"' "# x${mark}"$'shift\nrm "$1"' "${mark}"$'shift\nrm "$1"'; do
+            init_script "${body}"
+            bash_in "${PERSONAL}" "bash init.sh ${held} ${free}"
+            denied || { printf 'passed: %q: %s\n' "${body}" "${output}"; return 1; }
+        done
     done
 }
 
