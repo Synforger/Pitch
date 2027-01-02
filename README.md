@@ -1943,9 +1943,14 @@ step earlier, before each tool call, from the same `areas.txt`:
   (the other machine runs it), `tmux send-keys`, `expect`'s `spawn` and osascript's `do shell script`;
   and the programs that run what follows their own words (`direnv exec`, `arch`, `script`, `op run --`,
   `launchctl asuser`). Taking away, moving away or opening up (`rm`, `trash`, `mv`, `chmod`) a file that
-  keeps one, or a folder that holds one, is refused too. A shell function the command defines is read
-  where it is defined, and its body once more behind each call of it with the call's words in place
-  (`$1`, `$@`, `$*`, a loop over them), whatever the function is called. The `cd` of a `{ }` function holds
+  keeps one, or a folder that holds one, is refused too. A shell function the command, a script it runs or a
+  file it sources defines is read where it is defined, and its body once more behind each call of it with the
+  call's words in place (`$1`, `$@`, `$*`, a loop over them, a `shift`; once for each number of words a `shift`
+  or a `set` may have taken away where the text does not say), whatever the function is called. So is the code of
+  a shell's `-c`, with the word behind it as `$0` and the rest as `$1` on. The words a script is handed take the
+  place of `$1` only outside the functions it calls; a function it may call any other way (its name in a trap, a
+  `$( )` or a string, a program filled in by the shell, a file it sources) has the script's words in its body as
+  well. The `cd` of a `{ }` function holds
   for what follows the call, as in the shell, but for a body that declares variables of its own (`local`). The
   variables a called `{ }` function sets hold for what follows too, with or without words handed to it, and so do
   those a `{ }` group sets (not one in a pipe or in the background; behind `&&` or `||` the old and the new value
@@ -1985,8 +1990,13 @@ step earlier, before each tool call, from the same `areas.txt`:
   over words written out (16 followed), an array set to such words, what `read` takes from an `echo`, a `printf`, a
   here-string or a heredoc, and what `xargs` takes from an `echo` or a `printf`. A value known only as the command
   runs (`$(…)`, what `find` pipes on) is not filled.
-  Not filled: a function a script file or a sourced file defines, and the calls past the 200th body of one
-  command. What the operator types is not judged: the hook sees an agent's calls only.
+  Not filled: a function of a file sourced by a name written with a variable, or from another folder than the
+  one the command stands in, and the calls past the 200th body of one command. A script's function that takes no
+  word is read where it is called only when that is its one call. The same call repeated with only `;` and line breaks around it
+  is read twice and no more (once where its body only prints and sets), unless a run of its body may leave something else than the run before. What a script's or a sourced file's
+  function sets is read as set behind `&&`, with the old value too. Where a script changes folder past its first
+  function, it is read as it stands as well, so a `cd` a function is handed adds a folder and takes none away; the
+  folder a sourced file's function moves to is not followed. What the operator types is not judged: the hook sees an agent's calls only.
 - An unquoted `$( … )`, backtick or process substitution stands among its command's words: what
   follows its `)` belongs to the same call (`git -C $(pwd) push`, `X=$(pwd)/x git push`). A line
   where a command goes on past one is read a second time with the substitution kept in its word

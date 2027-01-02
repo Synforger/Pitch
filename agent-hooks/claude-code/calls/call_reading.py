@@ -14,7 +14,7 @@ import code_options
 import guard_places
 from calls import arguments, line, program_runs, python_imports, readings, spelled_files, startup_files, texts
 from calls.call import Call
-from calls.function_calls import defined_names
+from calls.function_calls import defined_names, moves_past_definitions, with_script_calls
 from calls.languages import kind_row, language_of
 from calls.source import Source
 from shell_commands import Word
@@ -254,8 +254,9 @@ def _stands(folder: str) -> bool:
 
 
 def _placed(source: Source, *, named: bool) -> tuple[Source, bool] | None:
-    """(a shell script with its own place and words written out, whether that reading says all the script as it
-    stands does: arguments.with_own_place), where it reads otherwise; None where it does not. A script of an agent's
+    """(a shell script with its own place and words written out and the calls of its functions filled, whether that
+    reading says all the script as it stands does: arguments.with_own_place), where it reads otherwise; None where it
+    does not. A script of an agent's
     tools, or of the template's, as its repository committed it, and one of the guard's own as its deployment placed it (is_deployed), are read
     as they are alone."""
     if language_of(source.program) != "shell" or source.file is None:
@@ -263,6 +264,8 @@ def _placed(source: Source, *, named: bool) -> tuple[Source, bool] | None:
     text, sure = arguments.with_own_place(source.text, source.file, source.arguments, named=named)
     if (run_named := arguments.with_run_names(text, source.text)) != text:
         text, sure = run_named, False       # read beside the script, never in its place
+    text = with_script_calls(text)          # what a function of the script is handed is what it writes
+    sure = sure and not moves_past_definitions(source.text)
     if text == source.text \
             or agent_tooling.is_committed_script(source.file, source.text, guard_places.agents_folder()) \
             or (not source.written_by_command and is_deployed(source.file)):
