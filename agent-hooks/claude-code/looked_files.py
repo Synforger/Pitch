@@ -43,7 +43,7 @@ HERE = Path(__file__).resolve().parent
 SCANNERS = HERE.parents[1] / "scanners"
 #: The code that reads what a scan prints or keeps what it found, and this file: a change of one changes what is kept.
 READERS = (HERE / "hand_after.py", HERE / "area_after.py", HERE / "looked_files.py",
-           HERE.parents[1] / "_common/guard_places.py",
+           HERE.parents[1] / "_common/guard_places.py", HERE.parents[1] / "_common/on_path.py",
            *(HERE.parents[1] / "git-hooks/_internal" / name
              for name in ("commit_checks.py", "message_checks.py", "clean_contents.py")))
 FOLDER = "looked"
@@ -325,8 +325,8 @@ def opens_private_key(path: Path) -> bool:
 
 def program_mark(name: str) -> str:
     """Which file a program's name runs now, as one line that changes when it is replaced."""
-    import shutil
-    if not (found := shutil.which(name)):
+    import on_path
+    if not (found := on_path.which(name)):
         return ""
     try:
         real = os.path.realpath(found)

@@ -13,7 +13,6 @@ on.
 
 from __future__ import annotations
 
-import io
 import os
 import re
 import subprocess
@@ -21,7 +20,7 @@ import sys
 from contextlib import redirect_stdout
 from pathlib import Path
 
-from commit_checks import GUARD, asked_settings, leave, run_script, settings
+from commit_checks import GUARD, asked_settings, key_scan, leave, settings
 from clean_contents import CleanContents
 
 #: The line `git commit -v` writes ahead of the diff it shows: from it on, nothing is part of the message.
@@ -31,21 +30,16 @@ SCISSORS = re.compile(rb"^# -{24} >8 -{24}$", re.MULTILINE)
 def holds_a_key(message: bytes) -> bool:
     """Whether the message holds a secret key. A scan that could not look lets the commit through (said on
     stderr), as that of the added lines does (commit_checks.py): the push is what stops then."""
-    scan = GUARD / "scanners/secrets/secret-scan.py"
-    if not scan.is_file():
+    if not (GUARD / "scanners/secrets/secret-scan.py").is_file():
         print("[commit-msg] secret-scan.py could not be resolved, so the message was not looked through for keys",
               file=sys.stderr)
         return False
     # what lies under the scissors is the diff: a line it takes away may hold the key the commit removes
     shown = SCISSORS.search(message)
-    before = sys.stdin
-    sys.stdin = io.TextIOWrapper(io.BytesIO(message[:shown.start()] if shown else message))
-    try:
-        with redirect_stdout(sys.stderr):
-            ended = run_script(scan, ["--fingerprints", "--name", "commit message"])
-    finally:
-        sys.stdin = before
-    return ended not in (0, None, 2)        # an end in words counts as one that found something
+    with redirect_stdout(sys.stderr):
+        ended = key_scan()(name="commit message", fingerprints=True,
+                           data=message[:shown.start()] if shown else message)
+    return ended not in (0, 2)
 
 
 def holds_a_word(path: str, message: bytes) -> bool:

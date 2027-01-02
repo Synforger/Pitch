@@ -419,3 +419,30 @@ PY
     CHANGED_UNDER="${BATS_TEST_TMPDIR}/COMMIT_EDITMSG" message_passes "docs: signed ${SENTINEL}"
     message_stops "docs: signed ${SENTINEL}"
 }
+
+# failing_settings — git ends with 128 where it is asked for the settings a commit's checks go by, and the
+# repository holds its commits to a list of its own, which no commit has read yet.
+failing_settings() {
+    git remote set-url origin "${OTHER_URL}"
+    mv "${ANON_WORDS_FILE}" "${BATS_TEST_TMPDIR}/master.txt"
+    unset ANON_WORDS_FILE
+    export ANON_TRUTH_PATH="${BATS_TEST_TMPDIR}/master.txt"
+    printf 'zebrafish\n' > "${BATS_TEST_TMPDIR}/strict.txt"
+    git config guard.wordlist "${BATS_TEST_TMPDIR}/strict.txt"
+    printf '#!/bin/sh\ncase "$*" in *config*guard*wordlist*) exit 128 ;; esac\nexec "%s" "$@"\n' "$(command -v git)" \
+        > "${BATS_TEST_TMPDIR}/bin/git"
+    chmod +x "${BATS_TEST_TMPDIR}/bin/git"
+}
+
+@test "commit-checks: a commit is refused where git cannot say its settings, not read with another list" {
+    stage a.txt "the plan of zebrafish"
+    failing_settings
+    stops
+    [[ "${output}" == *"git config ended with 128"* ]]
+}
+
+@test "commit-checks: a message is refused where git cannot say the settings, not read with another list" {
+    failing_settings
+    message_stops "docs: the plan of zebrafish"
+    [[ "${output}" == *"git config ended with 128"* ]]
+}
