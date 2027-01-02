@@ -1142,3 +1142,30 @@ gh_words() {
     gh_words issue comment https://github.com/acme/pipeline/issues/1
     [ "$status" -eq 0 ] && [ "${output}" = "${PWD}" ] || { echo "${output}"; return 1; }
 }
+
+@test "corpus: an areas.txt that declared a boundary and is gone stops the scan, and an emptied one does not" {
+    mk_repo_at "${BATS_TEST_TMPDIR}/public/site"
+    commit_line "nothing of note"
+    scan_last
+    [ "$status" -eq 0 ]
+    rm "${GUARD_CONFIG_DIR}/areas.txt"
+    scan_last
+    [ "$status" -eq 2 ] || { echo "${output}"; return 1; }
+    [[ "$output" == *"is gone"* ]]
+    : > "${GUARD_CONFIG_DIR}/areas.txt"
+    scan_last
+    [ "$status" -eq 0 ] || { echo "${output}"; return 1; }
+}
+
+@test "corpus: a machine that never declared a boundary scans without areas.txt as before" {
+    mk_repo_at "${BATS_TEST_TMPDIR}/public/site"
+    commit_line "${COMPANY_TEXT}"
+    rm "${GUARD_CONFIG_DIR}/areas.txt"
+    scan_last
+    [ "$status" -eq 0 ] || { echo "${output}"; return 1; }
+    printf '_exempt %s\n' "${BATS_TEST_TMPDIR}/private" > "${GUARD_CONFIG_DIR}/areas.txt"
+    scan_last
+    rm "${GUARD_CONFIG_DIR}/areas.txt"
+    scan_last
+    [ "$status" -eq 0 ] || { echo "${output}"; return 1; }
+}

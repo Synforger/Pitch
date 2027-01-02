@@ -494,6 +494,35 @@ def read_lines(path: Path) -> list[str]:
             if line.strip() and not line.lstrip().startswith("#")]
 
 
+#: What a scan and the entry guard say of an areas.txt that is not there any more (areas_file_gone).
+GONE = "{} is gone, and it declared boundaries on this machine: write it again (an empty file when no boundary is meant)"
+
+
+def declared_record() -> Path:
+    """Where the path of each areas.txt that declared a boundary on this machine is kept."""
+    return CACHE / "areas-declared.txt"
+
+
+def areas_file_gone(path: Path | None = None) -> bool:
+    """Whether areas.txt declared a boundary here and is not there now, its boundaries gone without a word. A
+    machine that never declared one has no areas.txt to miss, and an emptied file says none is meant."""
+    path = path or guard_places.setting("areas.txt")
+    return not path.is_file() and str(path) in read_lines(declared_record())
+
+
+def keep_declared() -> None:
+    """Keep that this machine's areas.txt declares a boundary, so that its loss is told (areas_file_gone)."""
+    path = guard_places.setting("areas.txt")
+    if str(path) in read_lines(declared_record()) or all(line.startswith("_") for line in read_lines(path)):
+        return
+    try:
+        CACHE.mkdir(parents=True, exist_ok=True)
+        with declared_record().open("a", encoding="utf-8") as record:
+            record.write(f"{path}\n")
+    except OSError as error:
+        say(f"could not keep that areas.txt declares a boundary, so its loss would not be told ({error})")
+
+
 # Settings an area keeps for itself (`areas/<area>/` beside the machine's own files), written by
 # the session the operator hands them to (`agent-writes.txt`): areas.txt, destinations.txt,
 # allow.txt, ignore.txt, patterns/, reads.txt, readers.txt and senders.txt. A line there works
@@ -3729,6 +3758,10 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError as error:
         say(f"REFUSED — {error} (fix {guard_places.setting('areas.txt')})")
         return 2
+    if areas_file_gone():
+        say(f"REFUSED — {GONE.format(guard_places.setting('areas.txt'))}")
+        return 2
+    keep_declared()
     if not areas:
         say(f"NOT CHECKED — no areas defined in {guard_places.setting('areas.txt')} on this machine")
         return 0
