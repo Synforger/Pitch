@@ -10,6 +10,7 @@ from pathlib import Path
 
 import relative_links
 from calls import line_writes
+from path_forms import base_name
 from programs import registry
 
 
@@ -23,7 +24,7 @@ def with_links(made: dict[str, list[str]], words: list[str], here: str) -> dict[
     """`made`, with the links a command makes when it is a symbolic `ln` (its words from the program on) run
     in `here`: wherever it stands in the line (`then ln -s …`), and also with the link's name left out. The program is
     any name of the table's rows that make links (`ln`, `gln`), its long options read as getopt_long reads them."""
-    tool = os.path.basename(words[0]) if words else ""
+    tool = base_name(words[0]) if words else ""
     if tool not in registry.names_with("writes", makes_links=True):
         return made
     args = registry.long_forms(tool, "writes", words[1:])

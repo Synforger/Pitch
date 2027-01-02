@@ -39,10 +39,9 @@ SPELLED = re.compile(r"""'([^']*)'|"([^"\\]*(?:\\.[^"\\]*)*)"|\\(.)""", re.S)
 ESCAPED_IN_DOUBLE = re.compile(r"""\\(["\\])""")
 
 
-def split_punctuated(text: str) -> list[str]:
-    """The tokens shlex gives of `text` with `posix=True, punctuation_chars=True`, `whitespace_split` on and no
-    comment character, and its ValueError where a quote or an escape is left open. shlex reads one character at a
-    time in Python, which on a long line is one of the larger costs of a judgement."""
+@functools.lru_cache(maxsize=None)
+def _punctuated(text: str) -> tuple[str, ...]:
+    """split_punctuated, read once for a text."""
     tokens: list[str] = []
     at, size, take = 0, len(text), PUNCTUATED.match
     while at < size:
@@ -55,7 +54,14 @@ def split_punctuated(text: str) -> list[str]:
         elif found.lastindex == 3:
             word = found[3]
             tokens.append(SPELLED.sub(_meant, word) if "'" in word or '"' in word or "\\" in word else word)
-    return tokens
+    return tuple(tokens)
+
+
+def split_punctuated(text: str) -> list[str]:
+    """The tokens shlex gives of `text` with `posix=True, punctuation_chars=True`, `whitespace_split` on and no
+    comment character, and its ValueError where a quote or an escape is left open. shlex reads one character at a
+    time in Python, which on a long line is one of the larger costs of a judgement."""
+    return list(_punctuated(text))
 
 
 def _meant(found: re.Match[str]) -> str:

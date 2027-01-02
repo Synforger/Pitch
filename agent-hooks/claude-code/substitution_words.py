@@ -273,6 +273,7 @@ def _closes(line: str) -> bool:
     return True
 
 
+@functools.lru_cache(maxsize=None)
 def _inner_quotes_escaped(line: str) -> str:
     """`line` with the text of each substitution that stands in a `"…"` and holds a bare `"` escaped, so that shlex
     gives the string as one word, the substitution in it as it is written. As it is where shlex already gives each

@@ -41,6 +41,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "agent-hooks" / "cl
 from programs import registry  # noqa: E402
 import glob_qualifiers  # noqa: E402
 import git_program_settings  # noqa: E402
+from path_forms import base_name  # noqa: E402
 from command_inputs import (A_PIPE, GROUPS, HEADS, LEADS, NUMBERED, PIPES, UNFILLED, Input, descriptors_of, fed_groups,
                             held_by, innermost, joined, piped_from, program_at, read_input)
 
@@ -90,7 +91,7 @@ def _verb_runners() -> dict[str, tuple[str, int]]:
 def verb_words(words: list[str]) -> int:
     """How many words from the start of `words` stand before the command a program runs after its verb
     (see _verb_runners); 0 where it runs none."""
-    verb, taken = _verb_runners().get(os.path.basename(words[0]), (None, 0))
+    verb, taken = _verb_runners().get(base_name(words[0]), (None, 0))
     before = 2 + taken
     return before if words[1:2] == [verb] and len(words) > before else 0
 
@@ -132,7 +133,7 @@ def subcommand_words(words: list[str]) -> tuple[int, list[str]]:
     """(how many words from the start of `words` stand before the command a program runs after its
     subcommand or as a package, the command lines its options hand over). 0 where the program stays:
     another subcommand, no command, or a file it runs itself (`runs_files`: `uv run x.py`)."""
-    name = os.path.basename(words[0])
+    name = base_name(words[0])
     if name not in _subcommand_runners():
         return 0, []
     lines: list[str] = []
@@ -1447,7 +1448,7 @@ def _program_of(words: list[Word]) -> tuple[list[Word], list[str], list[list[Wor
     rest = words[at:]
     if not rest or rest[0] in HEADERS or rest[0] in ENDS:
         return [], lines, tests
-    name = os.path.basename(rest[0])
+    name = base_name(rest[0])
     if name in ("eval", "trap"):
         code = rest[1:] if name == "eval" else _trap_action(rest[1:])
         if code and not any(expands(w) for w in code):

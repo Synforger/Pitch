@@ -36,6 +36,15 @@ NAMES_KEPT = 4096
 DATA_VOLUME = "/System/Volumes/Data"
 
 
+@functools.lru_cache(maxsize=None)
+def base_name(path: str) -> str:
+    """`os.path.basename`, kept: the readers of a command line ask it of the same few words tens of thousands of
+    times in one judgement."""
+    return os.path.basename(path)
+
+
+#: How deep a path may lie to be asked for by its folder.
+MOST_FOLDERS = 60
 #: Where each path from the root was found to lead, while `remembering`; None outside it.
 _real_paths: dict[str, str] | None = None
 #: What a caller's own question of where a path leads was told, by the words it asked with; None outside `remembering`.
@@ -70,8 +79,18 @@ def real_path(path: str) -> str:
         return os.path.realpath(path)
     found = _real_paths.get(path)
     if found is None:
-        found = _real_paths[path] = os.path.realpath(path)
+        found = _real_paths[path] = _led_from_its_folder(path)
     return found
+
+
+def _led_from_its_folder(path: str) -> str:
+    """os.path.realpath of a path from the root, its folder's taken from what is remembered: a judgement names many
+    files of a few folders, and each would be looked at from the root down."""
+    folder, name = os.path.split(path)
+    if name in ("", ".", "..") or "\0" in path or path.startswith("//") or path.count("/") > MOST_FOLDERS:
+        return os.path.realpath(path)
+    there = os.path.join(real_path(folder), name)
+    return os.path.realpath(there) if os.path.islink(there) else there
 
 
 def composed(path: str | os.PathLike) -> Path:

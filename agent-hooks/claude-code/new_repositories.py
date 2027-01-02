@@ -356,7 +356,7 @@ class NewRepositories:
         return self._resolve(str(place), str(place)) in self._made_before
 
     def _lies_in(self, path: Path, folders: set) -> bool:
-        return any(path == Path(folder) or Path(folder) in path.parents for folder in folders)
+        return not {path, *path.parents}.isdisjoint(map(Path, folders)) if folders else False
 
     def _make(self, target: str, base: str, call: str) -> None:
         if self._is_new(target, base):

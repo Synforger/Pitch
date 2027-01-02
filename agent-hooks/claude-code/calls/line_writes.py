@@ -62,7 +62,7 @@ from calls.languages import SHELL, language_of
 from calls.shell_assignments import BEFORE_COMMAND
 from calls.source import Source
 from destination_words import HERE_SPELLED
-from path_forms import real_path
+from path_forms import base_name, real_path
 from programs import registry
 from shell_commands import ASSIGNMENT, PIPES, RUNTIME, VARIABLE, WRITES, Word, _tokens, program_of
 from shell_lines import HEREDOC
@@ -204,11 +204,11 @@ def _read(command: str, cwd: str, home: str | None, shells: int, *_told: object)
                 loops[names[0]] = [line.strip() for line in given.splitlines() if line.strip()]
         printed, taken = None, []
         if words:
-            if not place.move(os.path.basename(words[0]), words[1:]):
-                place.note_taken(os.path.basename(words[0]), words[1:], values)
+            if not place.move(base_name(words[0]), words[1:]):
+                place.note_taken(base_name(words[0]), words[1:], values)
                 # a shell fed a line with a part not told still runs what the line spells of it
-                if SHELL.fullmatch(os.path.basename(words[0])) and _fed(step.stdin, piped) is None:
-                    out.fed.extend((os.path.basename(words[0]), Untold(text)) for text in rough)
+                if SHELL.fullmatch(base_name(words[0])) and _fed(step.stdin, piped) is None:
+                    out.fed.extend((base_name(words[0]), Untold(text)) for text in rough)
                 printed, taken = _written_by(words, step, piped, piped_from, place, values, out)
                 for code in _shell_code(words, _fed(step.stdin, piped), place, values, loops, out) if shells else ():
                     inner = _read(code, place.here, home, shells - 1, *_told)
@@ -254,7 +254,7 @@ def _written_by(words: list[Word], step: _Step, piped: list[str] | None, piped_f
     """Take what one command writes and is fed into `out`. What it prints on its standard output: the text, when the
     line holds it and no redirection takes it away, and the files whose content it may be (kept whatever it redirects:
     `2>log` leaves standard output where it was)."""
-    program, args = os.path.basename(words[0]), words[1:]
+    program, args = base_name(words[0]), words[1:]
     fed = _fed(step.stdin, piped)
     printed = printed_by(program, args, fed, values)
     catted = _catted(program, args, place, values)
@@ -338,7 +338,7 @@ def _shell_code(words: list[Word], fed: list[str] | None, place: _Place, values:
     program, lines, nested = program_of(list(words))
     codes = list(lines)
     for command in ([program] if program else []) + nested:
-        name = os.path.basename(command[0])
+        name = base_name(command[0])
         language = language_of(name)
         if language in ("shell", "python") and (handed := code_options.code_words(name, command[1:])[:1]):
             if language == "python":
@@ -482,7 +482,7 @@ def _written_out(text: str, values: dict[str, str]) -> str:
 
 def _as_written(words: list[Word], values: dict[str, str]) -> list[str]:
     """What an `echo` or a `printf` prints with each part the line does not tell left as it is written."""
-    program = os.path.basename(words[0]) if words else ""
+    program = base_name(words[0]) if words else ""
     if program not in ("echo", "printf"):
         return []
     return printed_by(program, [Word(_written_out(str(word), values)) for word in words[1:]], None, values) or []
