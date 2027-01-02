@@ -50,7 +50,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 import cdpath
-from path_forms import resolved
+from path_forms import base_name, resolved
 from shell_commands import Command, expands, globs
 
 # The commands that move the folder, and the options that only say how: `cd -P -- sub`.
@@ -144,7 +144,7 @@ class CommandFolder(NamedTuple):
 
     def _after(self, words: list[str], line: str = "") -> CommandFolder:
         """The folders after a command that may have moved them: these, and where it may have moved to."""
-        program = os.path.basename(words[0])
+        program = base_name(words[0])
         if program == "popd":
             return self._with_unknown()
         if program not in MOVERS:

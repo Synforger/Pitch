@@ -11,6 +11,7 @@ Judgement of the words of a command against the guard's own environment: it read
 
 from __future__ import annotations
 
+import functools
 import os
 import re
 from collections.abc import Callable
@@ -97,12 +98,18 @@ def _env_removes(leading: list[str]) -> str | None:
     return None
 
 
+@functools.lru_cache(maxsize=None)
+def _names_given(line: str, held: re.Pattern[str]) -> tuple[tuple[str, str], ...]:
+    """(variable, name) for each `held` of `line`, read once for all the words of the line."""
+    return tuple(held.findall(line))
+
+
 def with_names(word: str, line: str, held: re.Pattern[str] = NAME_HELD) -> str:
     """`word` with each variable `line` (its quotes taken out) gives one of the names of `held` written as that name.
     Read off the text alone: a line that unsets through a variable leaves no value of it that is sure."""
     if "$" not in word:     # most words: the whole line is not read again for each of them
         return word
-    for variable, name in held.findall(line):
+    for variable, name in _names_given(line, held):
         word = re.sub(rf"\$\{{{variable}\}}|\${variable}(?!\w)", name, word)
     return word
 

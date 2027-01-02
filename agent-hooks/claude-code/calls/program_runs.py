@@ -33,6 +33,7 @@ import destination_words
 from calls import syntax_only, texts
 from calls.languages import kind_row, language_of
 from calls.line import Line, current
+from path_forms import base_name
 from programs import registry
 
 #: What stands for standard input where an interpreter takes a file.
@@ -61,7 +62,7 @@ def _run_of(words: list[str], here: str, line: Line | None) -> tuple[str, str, l
     if not words:
         return None
     program, args = words[0], words[1:]
-    name = os.path.basename(program)
+    name = base_name(program)
     if name in ("source", "."):
         return ("shell", args[0], args[1:]) if args else None
     if name == "uv":
@@ -151,7 +152,7 @@ def _by_its_line(program: str, arguments: list[str], here: str,
         words = shlex.split(first[2:].decode("utf-8", "replace"))
     except ValueError:
         return None
-    while words and os.path.basename(words[0]) == "env":
+    while words and base_name(words[0]) == "env":
         words = [w for w in words[1:] if w not in ("-S", "--split-string")]
         while words and (words[0].startswith("-") or "=" in words[0]):
             words = words[2:] if words[0] in registry.words_of("env", "runs_rest", "options_with_value") else words[1:]
