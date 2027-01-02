@@ -10854,6 +10854,40 @@ HIDDEN_SEND = "a send that a text the line hands on makes"
 GUARD_HELD = tab_variables.held_as("|".join((
     skip_variables.NAMES, *sorted(send_program_variables.NAMES),
     *(rf"\w*{end}" for end in send_program_variables.PROXY_ENDS))))
+#: The head of a word that may stand for a name: a variable and nothing else (`$n`, `${n}`, as in `$n=1`).
+ONE_VARIABLE = re.compile(r"\$\{?[A-Za-z_]\w*\}?")
+
+
+def with_held_names(command: str) -> str:
+    """`command` with, ahead of it, each of its commands that has a variable of GUARD_HELD where a name stands, the
+    name written in: `export $n=0` is read as `export HUSKY=0`. A word of a sentence or of a heredoc is no such word.
+    A shell's `-c` code and what `eval` is handed are commands too."""
+    line = re.sub(r"[\\'\"]", "", command)       # as the shell takes the quotes out
+    if not GUARD_HELD.search(line):
+        return command
+
+    def named(word: str) -> str:
+        head, equals, value = word.partition("=")
+        if not ONE_VARIABLE.fullmatch(head):
+            return word
+        return tab_variables.with_names(head, line, GUARD_HELD) + equals + value
+
+    added: list[str] = []
+    codes = [command]
+    for code in codes:          # grows as the codes inside are found
+        try:
+            steps = list(stepped_commands(split_heredocs(code)[0]))
+        except ValueError:
+            return tab_variables.with_names(command, line, GUARD_HELD)    # not split: read as a whole
+        for words, *_ in steps:
+            if (filled := [named(word) for word in words]) != words:
+                added.append(shlex.join(filled))
+            for at, word in enumerate(words):
+                if word == "eval":
+                    codes.append(" ".join(words[at + 1:]))
+                elif os.path.basename(word) in registry.names_with("code", shell_option="-c") and "-c" in words[at:]:
+                    codes.extend(words[words.index("-c", at) + 1:][:1])
+    return "\n".join([*added, command])
 
 
 def variables_set(command: str) -> list[str]:
@@ -11307,8 +11341,7 @@ def bypass(command: str, cwd: str, areas, depth: int = 0,
     '...git push...'` runs `GUARD_X=1 git push`), and code of another language that spells a send is held to them
     as a text, as skip_variables.hides_a_send holds it. `swapped` is the same for the variables that swap what a send
     runs or connects with (send_program_variables): the code a line runs is read as a send with them set."""
-    # A builtin may take the name from a variable: the name is written where the variable stands (GUARD_HELD).
-    command = tab_variables.with_names(command, re.sub(r"[\\'\"]", "", command), GUARD_HELD)
+    command = with_held_names(command)
     # A flag or a setting a loop hands its body (`for f in --no-verify; do git commit $f`) is judged in its round.
     if LOOPS_OVER_OPTIONS.search(command):
         import written_loops

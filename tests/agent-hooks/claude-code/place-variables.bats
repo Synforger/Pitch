@@ -178,9 +178,15 @@ judged() {
         'n=GIT_CONFIG_GLOBAL; export $n=/tmp/g; git push origin main' \
         'n=PATH; export $n=/tmp/bin:$PATH; git push origin main' \
         'n=GIT_SSH_COMMAND; export $n=/tmp/ssh; git push origin main' \
-        'n=https_proxy; export $n=http://x:1; git push origin main'
+        'n=https_proxy; export $n=http://x:1; git push origin main' \
+        "bash -c 'n=HUSKY; export \$n=0; git commit -q -m a'" \
+        "n=HUSKY bash -c 'export \$n=0; git commit -q -m a'"
+    printf '%s\n' 'n=HUSKY; export $n=0' 'git commit -q -m a' > "${REPO}/held.sh"
+    judged denied 'bash held.sh'
     judged passed \
         'n=FOO; export $n=1; git commit -q -m a' \
         'n=GUARD_X; echo $n; git commit -q -m a' \
-        'n=PATH; echo "$n"; git push origin main'
+        'n=PATH; echo "$n"; git push origin main' \
+        "printf '%s' 'n=HUSKY; export \$n=0; git commit' > notes.txt && bash x.sh && git commit -q -m a" \
+        $'cat > notes.txt <<\'E\'\nn=HUSKY; export $n=0; git commit\nE\nbash x.sh; git commit -q -m a'
 }
