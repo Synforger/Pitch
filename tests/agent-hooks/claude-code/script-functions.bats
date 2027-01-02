@@ -305,3 +305,17 @@ answer() { bash_call "$1"; if [[ "${output}" == *'"deny"'* ]]; then echo deny; e
     refused_all "bash top.sh" "bash chain.sh"
     passed_all "bash top-ok.sh" "bash chain-ok.sh"
 }
+
+@test "script places: an element of an array taken by a variable may be any of them" {
+    local counts='f() { cp $1 "${p[n]}"; ((n++)); }' lets='f() { cp $1 "${p[$n]}"; let n++; }'
+    local number=0 last
+    for last in "${KEPT}" c.md; do
+        number=$((number + 1))
+        script "index${number}.sh" "p=(a.md ${last})" 'n=1' 'cp x.txt "${p[n]}"'
+        script "count${number}.sh" "p=(a.md b.md ${last})" 'n=0' "${counts}" 'f x.txt' 'f x.txt' 'f x.txt'
+        script "let${number}.sh" "p=(a.md b.md ${last})" 'n=0' "${lets}" 'f x.txt' 'f x.txt' 'f x.txt'
+        script "held${number}.sh" "p=(a.md ${last})" 'n=1' 'd="${p[$n]}"' 'cp x.txt "$d"'
+    done
+    refused_all "bash index1.sh" "bash count1.sh" "bash let1.sh" "bash held1.sh"
+    passed_all "bash index2.sh" "bash count2.sh" "bash let2.sh" "bash held2.sh"
+}

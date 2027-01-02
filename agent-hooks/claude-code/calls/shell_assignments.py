@@ -395,6 +395,8 @@ BLOCKS_OPEN = frozenset({"case", "for", "if", "select", "until", "while"})
 BLOCKS_CLOSE = frozenset({"done", "esac", "fi"})
 #: A use of a variable in a word: `$name`, `${name}`, `${name[0]}`, `${name[@]}`.
 HELD_USE = re.compile(r"\$\{([A-Za-z_]\w*)(?:\[(\d+|[@*])\])?\}|\$([A-Za-z_]\w*)")
+#: A use of an element of an array, whatever its subscript: `${name[1]}`, `${name[$n]}`, `${name[@]}`.
+ELEMENT_USE = re.compile(r"\$\{([A-Za-z_]\w*)\[([^\]]*)\]\}")
 #: What ends a word of the lines `xargs` reads, a NUL or a tab spelled for printf included.
 WORD_ENDS = re.compile(r"\\[0t]|\s+")
 #: An array set to a list of words written out, as the line spells it.
@@ -497,6 +499,7 @@ class HeldValues:
         self.values: dict[str, str] = {}
         self.also: dict[str, tuple[str, ...]] = {}
         self.arrays: dict[str, list[str]] = {}
+        self.picked: dict[str, str] = {}    # the element each use of an array stands for in this round of each_value
         # a loop's variable: (what it held, what `$name` runs where it stands for the program), see runs_of
         self._runs: dict[str, tuple[tuple[str | None, ...], list[list[str]]]] = {}
         # a loop's variable: (what it held, each word of the loop as the one command line `$name` runs), see lines_of
@@ -741,7 +744,8 @@ class HeldValues:
 
     def each_value(self, texts: Sequence[str]) -> Iterator[None]:
         """Once with `values` as it is, and then once for each other value a name `texts` uses may hold, put in
-        `values` for that round: one name at a time."""
+        `values` for that round, and once for each element a use of an array whose number is not spelled may take,
+        put in `picked` (with_elements): one name at a time."""
         others = [(name, other) for name in self.also for other in self.also[name]
                   if any(re.search(rf"\$\{{?{name}(?!\w)", text) for text in texts)]
         yield
@@ -755,6 +759,29 @@ class HeldValues:
                     self.values.pop(name, None)
                 else:
                     self.values[name] = kept
+        uses = dict.fromkeys((found[0], found[1]) for text in texts for found in ELEMENT_USE.finditer(text)
+                             if not found[2].isdigit() and found[1] in self.arrays)
+        for use, name in uses:
+            for element in self.arrays[name][:opened_loops.MOST_WORDS]:
+                before, self.picked = self.picked, {**self.picked, use: element}
+                try:
+                    yield
+                finally:
+                    self.picked = before
+
+    def with_elements(self, word: str) -> str:
+        """`word` with each use of an array's element written out: the one picked for this round (each_value), else
+        the one its number names. Another stays as written."""
+        if "[" not in word:
+            return word
+
+        def element(found: re.Match) -> str:
+            if found[0] in self.picked:
+                return self.picked[found[0]]
+            elements = self.arrays.get(found[1], [])
+            return elements[int(found[2])] if found[2].isdigit() and int(found[2]) < len(elements) else found[0]
+        return ELEMENT_USE.sub(element, word)
+
     def defaulted(self, at: int) -> None:
         """Hold what a `${name:=value}` of the command `at` may give its name beside what it holds: where it held
         something the expansion leaves it, so the word as it stands is read too."""

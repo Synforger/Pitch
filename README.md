@@ -1835,7 +1835,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   here as for the areas (`line_links.py`); what is done to the link itself (`rm zz`, `mv zz yy`)
   is not. A link that Python code makes, and a `git` pointed through a link (`git -C zz …`), are
   not followed. A `${name:=word}` expansion gives its name that word beside what it holds, for the commands after it;
-  the word the expansion itself stands in (`cp x "${d:=…}"`) is not read with it. Nor is a value `printf -v` takes from
+  the word the expansion itself stands in (`cp x "${d:=…}"`) is not read with it. An element of an array taken by a
+  number the line does not spell (`"${p[$n]}"`, `"${p[@]}"`) is read as each of its elements; one added by `+=`, or
+  taken with a default (`${p[$n]:-x}`), is not. Nor is a value `printf -v` takes from
   a name another `printf -v` wrote. The marks are held in the files of code the line runs too (a file
   of Python that removes or writes one; reading or naming one passes), but for the guard's own deployed programs.
   `rsync --delete` into a folder and `git clean` of one (its paths, else the folder it stands in or `-C` leads to,
