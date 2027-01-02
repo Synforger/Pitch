@@ -79,6 +79,9 @@ if ! ANON_SCAN_PATHS="${tmp}" bash "${SCANNER}"; then
     exit 1
 fi
 
+# `exec` runs no EXIT trap: the scanned copy of the title and body is removed here.
+rm -f "${tmp}"
+
 # credential 解決: repo 階層の .envrc (= direnv) が per-directory の GH_TOKEN
 # を持つ設計なので、 direnv があれば必ず repo の env で gh を呼ぶ。 直接 gh を
 # 呼ぶと呼び出し shell が持ち込んだ別 account の GH_TOKEN が勝ってしまう
