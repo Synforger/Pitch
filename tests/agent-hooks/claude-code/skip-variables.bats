@@ -57,6 +57,19 @@ NOTE="The Edit runs with GUARD_CALL_SLACK_S=0, as the other tests do."
     done
 }
 
+@test "skip variables: a variable in front of a function, or set before its call, is held against what the function sends" {
+    local body='f() { git push origin main; }' command
+    printf '%s\ng() { f; }\nGUARD_X=1 g\n' "${body}" > "${PERSONAL}/chain.sh"
+    printf '%s\nGUARD_X=1 f\n' "${body}" > "${PERSONAL}/function.sh"
+    for command in "${body}; GUARD_X=1 f" "${body}; export GUARD_X=1; f" "${body}; GUARD_X=1; f" \
+                   "${body}; g() { f; }; GUARD_X=1 g" 'function f { git push origin main; }; GUARD_X=1 f' \
+                   'f() { git commit -m m; }; HUSKY=0 f' 'f() { gh pr create --title t; }; GH_GUARD_SKIP=1 f' \
+                   'run() { "$@"; }; GUARD_X=1 run git push origin main' 'bash chain.sh' 'bash function.sh'; do
+        bash_in "${PERSONAL}" "${command}"
+        denied "sends with" || { echo "not refused: ${command}: ${output}"; return 1; }
+    done
+}
+
 @test "skip variables: a sentence that reaches a program, or a setting inside a carried word, is read as before" {
     local command
     for command in $'bash <<\'EOF\'\nGUARD_X=1 git push origin main\nEOF' \

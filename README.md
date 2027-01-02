@@ -1785,7 +1785,8 @@ step earlier, before each tool call, from the same `areas.txt`:
   `GIT_SSL_CAINFO`, `GIT_SSL_CAPATH`, and every `*_PROXY` and `*_proxy`) given to a `git push`, `fetch`, `pull`, `ls-remote`,
   `clone`, `remote update`, `submodule update` or `submodule sync` (in front of it, in `env`, or set before it by `export`,
   `declare`, `printf -v`, `read` and the others above; one in front of another command, `PATH=x make; git push`, is that
-  command's; taking one away with `unset`, `env -u` or `env -i` passes; `GIT_SSH_COMMAND` and the `core.sshCommand` of
+  command's; one in front of a function of the line, or set before its call, is given to what the function runs; taking
+  one away with `unset`, `env -u` or `env -i` passes; `GIT_SSH_COMMAND` and the `core.sshCommand` of
   `git -c` or of the repository pass where a line of `routes.txt` (`<glob of hosts> <the whole ssh command>`, the
   machine's, or an area's own for the hosts its `destinations.txt` places inside it) spells that very command, as the shell
   cut it into words, for each host the call goes to, read as a push is read: the address of the remote, its `pushurl`,
