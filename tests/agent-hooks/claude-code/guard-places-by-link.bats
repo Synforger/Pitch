@@ -93,16 +93,74 @@ passed() { [ "${status}" -eq 0 ] && [ -z "${output}" ] || { echo "not passed: ${
              "ln -s ${AREA_GUARD_STATE} ${H}/zz && echo '{}' > ${H}/zz/s1.json" \
              "ln -s state zz && touch ./zz/s9.json" "ln -s state zz && touch \$PWD/zz/s9.json" \
              "ln -s state zz && touch ../home/zz/s9.json" "mkdir d && ln -s ../state d/ && touch d/state/s9.json" \
-             "ln -sfn state el && touch el/s9.json"; do
+             "ln -sfn state el && touch el/s9.json" \
+             "ln -s state zz && cat zz/s1.json" "ln -s state zz && rm zz" \
+             "cd scratch && ln -s ../state zz && cd .. && touch zz/s9.json"; do
         at=$((at + 1))
         bash_in "${H}" "${c}" "t${at}"
         denied || { echo "not refused: ${c}"; wrong=1; }
     done
-    for c in "ln -s state zz && cat zz/s1.json" "ln -s state zz && rm zz" \
-             "cd scratch && ln -s ../state zz && cd .. && touch zz/s9.json"; do
-        at=$((at + 1))
-        bash_in "${H}" "${c}" "t${at}"
-        passed || wrong=1
-    done
     [ "${wrong}" -eq 0 ]
+}
+
+# refused_links <command>... — each is refused as a link to a place a later write may not reach.
+refused_links() {
+    local c wrong=0
+    for c in "$@"; do
+        bash_in "${H}/scratch" "${c}"
+        { denied && [[ "${output}" == *"does not make a link to"* ]]; } || { echo "not refused as a link: ${c}: ${output}"; wrong=1; }
+    done
+    return "${wrong}"
+}
+
+@test "kept links: no link is made to the settings, to a file of them, or to a folder over them" {
+    refused_links "ln -s ${GUARD_CONFIG_DIR} l" "ln -sfn ${GUARD_CONFIG_DIR}/ l" "ln ${GUARD_CONFIG_DIR}/areas.txt l" \
+        "ln -s ${H}/.config l" "ln -s ${H} l" "ln -s ${H%/*} l" "ln -s / l" "ln -s ~/.config l" \
+        "ln -s \"\$HOME/.config\" l" "ln -s ../.config l"
+}
+
+@test "kept links: a link to a kept place is refused however the command comes to spell or make it" {
+    refused_links "cd ${H} && ln -s \$PWD/.config ${H}/scratch/l" "cp -s ${GUARD_CONFIG_DIR}/areas.txt l" \
+        "cp -l ${GUARD_CONFIG_DIR}/areas.txt l" "cp -al ${H}/.config l" \
+        "bash -c 'ln -s ${H}/.config l'" "for t in ${H}/.config; do ln -s \$t l; done"
+}
+
+@test "kept links: a link is not copied or moved as a link when it leads to a kept place" {
+    ln -s "${H}/.config" "${H}/scratch/old"
+    refused_links "cp -P old new" "cp -R old new" "cp -a old new" "rsync -l old new" "rsync -a old new"
+    bash_in "${H}/scratch" "mv old new"
+    denied
+}
+
+@test "kept links: code that makes a link is read for where it leads" {
+    local dir="${H}/.config"
+    refused_links "python3 -c 'import os; os.symlink(\"${dir}\", \"l\")'" \
+        "python3 -c 'import os; os.symlink(os.path.expanduser(\"~/.config\"), \"l\")'" \
+        "python3 -c 'from pathlib import Path; Path(\"l\").symlink_to(\"${dir}\")'" \
+        "python3 -c 'import subprocess; subprocess.run([\"ln\", \"-s\", \"${dir}\", \"l\"])'" \
+        "node -e 'require(\"fs\").symlinkSync(\"${dir}\", \"l\")'" "perl -e 'symlink(\"${dir}\", \"l\")'" \
+        "ruby -e 'File.symlink(\"${dir}\", \"l\")'" "ruby -rfileutils -e 'FileUtils.ln_s(\"${dir}\", \"l\")'"
+    bash_in "${H}/scratch" "python3 -c 'import os; os.link(\"${GUARD_CONFIG_DIR}/areas.txt\", \"l\")'"
+    denied
+}
+
+@test "kept links: a loop or a function whose second pass writes through its own link is refused" {
+    local a="cp x.txt l/guard/areas.txt; ln -s ${H}/.config l"
+    refused_links "for i in 1 2; do ${a}; done" "while true; do ${a}; done" "until false; do ${a}; done" \
+        "for ((i=0; i<2; i++)); do ${a}; done" "f() { ${a}; }; f; f" "bash -c 'for i in 1 2; do ${a}; done'" \
+        "eval '${a}'; eval '${a}'" "seq 2 | xargs -I{} bash -c '${a}'"
+}
+
+@test "kept links: a link to anything else is made as before" {
+    mkdir -p "${H}/scratch/a" "${H}/scratch/b" "${H}/repos/tool"
+    ln -s a "${H}/scratch/old"
+    local c wrong=0
+    for c in "ln -s ../a b/l" "ln -s ${H}/repos/tool l" "ln -sfn a l" "ln -s . l" "cp -s ${H}/scratch/a/x l" \
+             "cp -P old new" "mv old new" "rsync -a a/ b/" "cp -R a b" "t=\$(mktemp -d); mkdir \$t/a; ln -s \$t/a \$t/l" \
+             "node -e 'require(\"fs\").symlinkSync(\"${H}/repos/tool\", \"l\")'" \
+             "python3 -c 'import os; os.symlink(\"a\", \"l\")'" "ln -s /tmp/elsewhere l"; do
+        bash_in "${H}/scratch" "${c}"
+        passed || { echo "refused: ${c}"; wrong=1; }
+    done
+    return "${wrong}"
 }

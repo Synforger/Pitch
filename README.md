@@ -1318,7 +1318,13 @@ step earlier, before each tool call, from the same `areas.txt`:
   place back (`cd /b && grep -r x .` walks `/b`). A `for` over words written out (16 at most) is walked once a
   word, so `cd $S/$d` in its body goes where each word says, unless the body names the variable in any way but
   `$d` / `${d}` (`read d`, `((d++))`), runs code the words do not show (`eval`, a function the line defines) or
-  leaves a round early (`opened_loops.py`). What a command names to read, and what
+  leaves a round early (`opened_loops.py`). What a command writes and removes is read a second time as it runs,
+  beside the reading of the line as it stands: a `for`, `while` or `until` body that both writes and changes where
+  the shell stands or what a name holds goes round again, and a call of a function the line defines runs its body
+  there (`for i in 1 2; do cp x areas.txt; cd <folder>; done`, `f() { …; }; f; f`). A round is read twice and no
+  more, so what only a third round reaches is not seen (`cd $d; d=<folder>`, a value handed on through two names),
+  and neither is a value the reading does not hold at all (`set -- <folder>` then `$1`, `read d < file`). Where a
+  command sends and what it reads are judged on the line as it stands. What a command names to read, and what
   it walks, is judged with the values the line holds written out too (`d=a; cat "$d/../x"`, the name `read` takes
   from an `echo`, an element of an array, what `xargs` takes from an `echo`). Code handed to a shell or an
   interpreter (`bash -c`, `eval`, a heredoc) is read with those values written out too, and Python that composes a
@@ -2833,6 +2839,18 @@ with or without areas, no session does either of two things (`agent-hooks/claude
   the link leads to decides: a link to a settings file in a temporary place, to `history.json`, or to a folder that
   holds no settings file passes. A symbolic link's relative name is read from the folder the link is made in, as
   the system leads it. A link made by an earlier command is followed by the write through it, as before.
+- **A link to a place the guard keeps, or to a folder over one, is refused, wherever the link is made.** The places
+  are those no agent writes (the guard's settings, clone, marks and installed hooks, a tier's boundary, the records
+  of sessions, a file that keeps a password, a key or a token), and every folder above them, the home and the root
+  included: `ln -s <folder over the settings> l` reaches them as `l/…/areas.txt`.
+  The ways are the ones above, a copy or a move that puts a link down as a link (`mv`, `ditto`, `cp -P`, `-R`, `-a`,
+  `rsync -l`, `-a`) of one that leads there, and a link call in Node, Perl, Ruby or PHP code, where every path the
+  code names counts as one the link may lead to. A command is judged once, before it runs, so the second pass of a
+  loop that writes through the link its first pass made is held here. The guard's own tab may link to what it writes
+  (the settings, a service's sign-in, a tier's folder), and the guard's own programs link as they run. Not read:
+  a link inside a folder that is copied or moved, one an archive or a `git checkout` brings, and a link to a name
+  the line does not show (`ln -s "$(…)" l`, `find … -exec ln -s {} l`). A link to one of git's or ssh's settings
+  files is made: what is refused there is the setting written into it.
 - **A settings file named below a word the command does not spell, after a `..`, is refused.** `cp x
   "${T}/../settings.json"` with `T` set to something the line cannot read (`T=$(mktemp -d "$HOME/.claude/x.XXXXXX")`):
   the `..` goes when the path is made even, and the folder it comes to is not told, so it may be a `.claude` folder.

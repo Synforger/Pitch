@@ -4013,7 +4013,7 @@ def named_with_folders(command: str, cwd: str, depth: int = 0, *, deployed_code:
                        distribution_code: bool = True, fresh_temporary: bool = False, printed_paths: bool = True,
                        outer: tuple[str, ...] = (), operands: bool = True, put: bool = False,
                        certain: bool = False, led_by: tuple[tuple[str, str], ...] = (), of_file: bool = False,
-                       inherited: Input = ((), ()), narrow_own: bool = False,
+                       inherited: Input = ((), ()), narrow_own: bool = False, again: bool = False,
                        ) -> tuple[tuple[Path, ...], tuple[Path, ...], tuple[FolderOrder, ...]]:
     """(paths a Bash command names as a place it writes, paths it names as removed, the orders that
     replace, empty or fill a folder: see FolderOrder).
@@ -4063,6 +4063,9 @@ def named_with_folders(command: str, cwd: str, depth: int = 0, *, deployed_code:
     `inherited` is what the shell running this line has on its standard input (Input): a command of the line that
     takes its code from there and is given no input of its own reads it (`bash -c 'python3 -' <<E`).
 
+    A line whose loops or functions can leave something behind for a later round is read once more as it runs
+    (opened_loops.gone_round), and what that reading names is given too; with `again`, the reading is that one.
+
     With `narrow_own`, for the look after the call, a module of the guard's own that the call imports (guard_source)
     gives only what can reach a call that writes (code_writes.python.module_code).
 
@@ -4070,7 +4073,7 @@ def named_with_folders(command: str, cwd: str, depth: int = 0, *, deployed_code:
     return _names_read(command, cwd, depth, deployed_code=deployed_code, distribution_code=distribution_code,
                        fresh_temporary=fresh_temporary, printed_paths=printed_paths, reached=None, outer=outer,
                        operands=operands, put=put, certain=certain, led_by=led_by, of_file=of_file, inherited=inherited,
-                       narrow_own=narrow_own)
+                       narrow_own=narrow_own, again=again)
 
 
 @functools.lru_cache(maxsize=None)
@@ -4231,11 +4234,17 @@ def may_take_away(command: str, cwd: str) -> list[Path]:
     return list(distinct(reached.may_take))
 
 
+@functools.lru_cache(maxsize=None)
+def run_through(line: str, written: str, fed: tuple[tuple[str, str], ...]) -> tuple[list, list] | None:
+    """opened_loops.gone_round of a line as read_steps cuts it, made once a call however many readings ask."""
+    return opened_loops.gone_round(read_steps(line, written=written), fed)
+
+
 def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, distribution_code: bool,
                 fresh_temporary: bool, printed_paths: bool, reached: Reached | None,
                 outer: tuple[str, ...] = (), operands: bool = True, put: bool = False,
                 certain: bool = False, led_by: tuple[tuple[str, str], ...] = (), of_file: bool = False,
-                inherited: Input = ((), ()), narrow_own: bool = False,
+                inherited: Input = ((), ()), narrow_own: bool = False, again: bool = False,
                 ) -> tuple[tuple[Path, ...], tuple[Path, ...], tuple[FolderOrder, ...]]:
     """What named_with_folders gives, and with `reached` also what the command reaches that those paths do not say,
     put into it (named_with_links). Not cached: the two callers are."""
@@ -4247,6 +4256,9 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
         written_line = UNQUOTED_MKTEMP.sub(r'\1"\2"', written_line)
     line, fed = split_heredocs(written_line)
     commands = read_steps(line, written=written_line)
+    run_on = None if certain else run_through(line, written_line, tuple(fed))
+    if again and run_on:
+        commands, fed = run_on
     # The words of the line with a `$` their own shell takes as a letter, by how they read once split.
     marked = letters_marked(written_line)
     with_letters = {} if marked == written_line else {
@@ -4336,11 +4348,11 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                                       distribution_code=distribution_code, fresh_temporary=fresh_temporary,
                                       printed_paths=printed_paths, outer=(*outer, command), operands=operands,
                                       put=put, certain=certain, led_by=links.made(), of_file=in_file,
-                                      inherited=given_input, narrow_own=narrow_own)
+                                      inherited=given_input, narrow_own=narrow_own, again=again)
         return _names_read(code, base, depth + 1, deployed_code=deployed_code, distribution_code=distribution_code,
                            fresh_temporary=fresh_temporary, printed_paths=printed_paths, reached=reached,
                            outer=(*outer, command), operands=operands, put=put, certain=certain, led_by=links.made(),
-                           of_file=in_file, inherited=given_input, narrow_own=narrow_own)
+                           of_file=in_file, inherited=given_input, narrow_own=narrow_own, again=again)
 
     def run(tool: str, code: str, base: str, *, from_file: bool = False, look_in: str | None = None,
             file: str | None = None, on_disk: bool = False, own_read: frozenset[str] | None = None) -> None:
@@ -4385,11 +4397,14 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                 text_reads.derived(parts, of=code)
                 text_reads.derived(known, of=code)
             unread = reached is not None and removals_unread(tool, code)
+            makes_links = reached is not None and line_links.code_makes_links(tool, code)
             for path in code_paths(parts, base, relative=not from_file, known_writes=known,
                                    printed_paths=printed_paths or not is_python):
                 written.append((path, base))
                 if unread:
                     unread_names.append((path, base))
+                if makes_links:     # which of its names the link leads to is not told
+                    link_names.append((path, base))
                 # code that only looks the config folders up (`glob(home / ".claude*")`) changes none of them
                 folder_orders.append((path, base, RECORDS))
             written.extend((name, base) for name in links.quoted_in(known if from_file else parts, base))
@@ -4547,7 +4562,8 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
             return True
         for here in standing.of_call(leading, line):
             if reached is not None:
-                link_names.extend(link_made(tool, args, here))
+                link_names.extend(link_made(tool, [line_links.PWD.sub(lambda _: here, a) for a in args], here))
+                link_names.extend((path, here) for path in line_links.carried(tool, args, here))
             made_links.extend(links_of(tool, args, here, links.is_folder))
             if tool == "mkdir":
                 for name in _operands(args, set()):
@@ -4747,7 +4763,7 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
             names += [(path, stood) for name, stood in names
                       if (path := held_environment.written_out(name, (command, *outer))) != name]
     # What a substitution prints into a name is that name: read beside the word as it stands, never in its place.
-    for names in (written, removed):
+    for names in (written, removed, link_names):
         names += [(path, stood) for name, stood in names if (path := as_printed(name)) != name]
     folder_orders += [(path, stood, reach) for name, stood, reach in folder_orders if (path := as_printed(name)) != name]
 
@@ -4780,7 +4796,15 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                 reached.unread.append((left, False))
             elif lost and not os.path.isabs(left) and name not in ("-", "/dev/null"):
                 reached.unread.append((os.path.join(lost[0], left), True))
-    return distinct(spelled(written) + found[0]), distinct(spelled(removed) + found[1]), distinct(ordered + found[2])
+    names = distinct(spelled(written) + found[0]), distinct(spelled(removed) + found[1]), distinct(ordered + found[2])
+    if again or not run_on:
+        return names
+    # the second reading only adds: what the line as it stands names is named whatever this one makes of it
+    more = _names_read(command, cwd, depth, deployed_code=deployed_code, distribution_code=distribution_code,
+                       fresh_temporary=fresh_temporary, printed_paths=printed_paths, reached=reached, outer=outer,
+                       operands=operands, put=put, certain=certain, led_by=led_by, of_file=of_file,
+                       inherited=inherited, narrow_own=narrow_own, again=True)
+    return tuple(distinct([*first, *second]) for first, second in zip(names, more))
 
 
 def code_command_lines(program: str, code: str) -> list[str]:
@@ -11675,6 +11699,62 @@ def claude_settings_refusal(tool: str, args: dict, cwd: str) -> str | None:
     return None
 
 
+#: What linked_reach says of a place a password, a key or a token is kept in.
+LINKED_SIGN_IN = "a file that keeps a password, a key or a token"
+
+
+def linked_reach(target: Path, transcript: str | None, marks: set[str], owner: bool) -> str | None:
+    """What a link to `target` would let a later write reach that the agent may not write, or None: `target` is such
+    a place, lies in one, or is a folder over one, as far up as the root. A write names the place below the link,
+    which is not there to follow while the command is judged (`for …; do cp x l/areas.txt; ln -s <folder> l; done`).
+    `owner`: the session writes the guard's settings and a service's sign-in, so a link to those passes."""
+    if (what := kept(target, transcript, marks)) and not (owner and what[1].startswith(SETTINGS_WHY)):
+        return what[0]
+    if holds_transcripts(target, ABOVE_HOME):
+        return "the transcripts of sessions"
+    home = real(Path.home())
+    signs_in = credentials.OWN_HOME_FILES if owner else credentials.HOME_FILES
+    if credentials.credential_file(target, home, own=owner) \
+            or any(holds(target, home.joinpath(*itertools.takewhile(lambda part: "*" not in part, each.split("/"))))
+                   for each in signs_in):
+        return LINKED_SIGN_IN
+    run_from = [*installed_hooks(), real(STATE), real(guard_places.word_tables_folder())]
+    # a tier's boundary.txt is kept by where it lies, there or not: a tier, or a folder that holds tiers
+    agents = guard_places.agents_folder()
+    if not owner and agents is not None and holds_below(real(agents), target) and (
+            target.name == "tiers" or (target / "tiers").is_dir()
+            or boundary_keys.boundary_file(target / "boundary.txt") is not None):
+        return "a folder of tiers, where a boundary lies"
+    if any(holds(place, target) for place in run_from):
+        return "a place the guard runs from"
+    table = guard_places.tab_bindings()
+    over = [*run_from, *deployed_clones(str(Path.home())), *([real(table)] if table else []),
+            *(() if owner else (real(CONFIG), *(file for file, _, _ in boundary_keys._listed())))]
+    if any(holds(target, place) for place in over) or (not owner and holds_openings(target)):
+        return "a place the guard keeps"
+    return None
+
+
+def kept_link_refusal(command: str, cwd: str, transcript: str | None, marks: set[str]) -> str | None:
+    """Why a command that makes a link, or copies or moves one as a link, to what linked_reach names does not pass,
+    or None. What one of the guard's own programs links as it runs is the guard at work (its bootstrap)."""
+    linked = named_with_links(command, cwd, distribution_code=False)[1]
+    if not linked:
+        return None
+    owner = owner_refusal() is None
+    reached = [(path, what) for path in linked if (what := linked_reach(path, transcript, marks, owner))]
+    if not reached:
+        return None
+    # read again without the guard's own programs, only where something was found
+    by_line = named_with_links(command, cwd, deployed_code=False, distribution_code=False)[1]
+    if found := next(((path, what) for path, what in reached if path in by_line), None):
+        instead = "Hand the program that place by an environment variable or a setting" \
+            if found[1] == LINKED_SIGN_IN else "Link the file or folder you need, not one that holds such a place"
+        return (f"area-guard: an agent does not make a link to {found[0]}: it leads to {found[1]}, and a write "
+                f"through the link is judged before the link is there, in this command or a later one. {instead}")
+    return None
+
+
 def forced_push_needs_order(url: str) -> bool:
     """Whether the repository a push goes to is one whose forced pushes wait for the operator
     (`repo:` line ending `order`, corpus-scan.py --force-order). A scan that cannot answer holds
@@ -12779,6 +12859,10 @@ def main() -> int:
                  + (placed(session, "kept", args.get("command", ""), cwd, what, transcript, writer)
                     if tool == "Bash" else ""))
             return 0
+
+    if tool == "Bash" and (why := kept_link_refusal(args.get("command", ""), cwd, transcript, writer)):
+        deny(why)
+        return 0
 
     # A password, a key, a token or a login is not an agent's to change (after the settings and the
     # transcripts, whose own reasons come first): the operator's own sign-in is the operator's by hand,
