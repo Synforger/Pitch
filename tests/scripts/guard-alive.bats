@@ -27,8 +27,8 @@ setup() {
     chmod +x "${H}/no-tailscale/tailscale"
     export PATH="${H}/no-tailscale:${PATH}"
 
-    cp -R "${GUARD_ROOT}/_common" "${GUARD_ROOT}/agent-hooks" "${GUARD_ROOT}/git-hooks" "${GUARD_ROOT}/scanners" \
-        "${GUARD_ROOT}/scripts" "${CLONE}/"
+    cp -R "${GUARD_ROOT}/_common" "${GUARD_ROOT}/agent-hooks" "${GUARD_ROOT}/gh-shim" "${GUARD_ROOT}/git-hooks" \
+        "${GUARD_ROOT}/scanners" "${GUARD_ROOT}/scripts" "${CLONE}/"
     find "${CLONE}" -name __pycache__ -prune -exec rm -r {} +
     printf '__pycache__/\n' > "${CLONE}/.gitignore"
     git -C "${CLONE}" init -q -b develop
@@ -95,14 +95,14 @@ cut_for() {
 
 @test "guard alive: a part the guard loads only when a call asks for it is cut when broken, whoever places it" {
     local part
-    # placed by the entry guard, by outgoing.py, by a package, by a part of a package, and by the scan
+    # placed by the entry guard, by outgoing.py, by a package, by a part of a package, by the scan, and out of gh-shim
     for part in agent-hooks/claude-code/ssh_routes.py agent-hooks/claude-code/bucket_copies.py \
         agent-hooks/claude-code/children/command.py agent-hooks/claude-code/service_reads/drive_lists.py \
-        scanners/corpus/_internal/link_heads.py; do
+        scanners/corpus/_internal/link_heads.py gh-shim/_internal/call_words.py; do
         printf '\nraise RuntimeError("broken")\n' >> "${CLONE}/${part}"
     done
     alive
-    for part in ssh_routes bucket_copies children.command service_reads.drive_lists link_heads; do
+    for part in ssh_routes bucket_copies children.command service_reads.drive_lists link_heads call_words; do
         cut_for "the guard refuses without judging: ${part}, which it loads when a call asks for it, cannot be loaded (RuntimeError)"
     done
 }
@@ -209,6 +209,10 @@ advance() {
 @test "guard alive: a clone behind with a change of its own in the guard is cut at once" {
     advance 60
     printf '# by hand\n' >> "${CLONE}/agent-hooks/claude-code/records.py"
+    alive
+    cut_for "differs from origin/develop"
+    git -C "${CLONE}" checkout -q -- agent-hooks
+    printf '# by hand\n' >> "${CLONE}/gh-shim/gh-guard.sh"
     alive
     cut_for "differs from origin/develop"
 }

@@ -1,5 +1,6 @@
 """What the words of a `gh` call say, read once: called by gh-guard.sh, which asks it whether the call only
-reads, and which files and inputs the call sends beside its words.
+reads, and which files and inputs the call sends beside its words. The entry guard imports it for the first of
+the two (only_reads, from send_program_variables.gh_sends), so that both read a call the same way.
 
     call_words.py <gh argument>...
 
@@ -9,6 +10,7 @@ Prints pairs of NUL-ended strings, a key and its value:
     read     the call sends nothing
     stored   the call puts a value into a repository's secret store
     stdin    what the call takes from the standard input is sent
+    piped    the same, where the standard input is no terminal: gh asks for the value at one
     file     a path the call may send the contents of (one pair each; the caller passes over what is no file)
     end      the last pair: without it the reading is not whole
 
@@ -69,7 +71,8 @@ FIELD_OPTIONS = frozenset({"field", "raw-field"})
 TYPED_FIELD = "field"
 #: The options of `gh api` that make it more than a GET, and how each is written.
 API_SEND_OPTIONS = frozenset({"method", "raw-field", "field", "input"})
-API_SEND_SPELLINGS = frozenset({"-X", "--method", "-f", "--raw-field", "-F", "--field", "--input"})
+API_SEND_SHORT = ("-X", "-f", "-F")
+API_SEND_LONG = frozenset({"--method", "--raw-field", "--field", "--input"})
 #: The options that take no value before any command is named.
 ROOT_FLAGS = frozenset({"-h", "--help", "--version"})
 #: Verbs that send nothing; every other, one this file has never heard of among them, sends.
@@ -146,6 +149,19 @@ def options_of(args: list[str], listed: str) -> list[tuple[str, str]]:
     return found
 
 
+def only_reads(args: list[str], read_verbs: frozenset[str] = READ_VERBS) -> bool:
+    """Whether the call `args` surely sends nothing: its command and verb are told, and it is a GET of `api`, a
+    search, a bare `gh`, or a verb of `read_verbs`."""
+    call = command_of(args)
+    if call.apart:
+        return False
+    if call.command != "api":
+        return call.command in ("", "search") or call.verb in read_verbs
+    # a word that spells a send counts wherever it stands: the table may be behind a newer gh
+    return not (any(name in API_SEND_OPTIONS for name, _ in options_of(args, VALUE_OPTIONS["api"]))
+                or any(word.startswith(API_SEND_SHORT) or word.split("=", 1)[0] in API_SEND_LONG for word in args))
+
+
 def sent_beside(call: Call, args: list[str], options: list[tuple[str, str]]) -> tuple[bool, list[str]]:
     """(whether the standard input is sent, the paths whose contents may be)."""
     stdin = False
@@ -174,20 +190,17 @@ def reading(args: list[str]) -> list[tuple[str, str]]:
     call = command_of(args)
     listed = VALUE_OPTIONS.get(call.command if call.command in ONE_WORD else f"{call.command} {call.verb}", UNLISTED)
     options = options_of(args, listed)
-    if call.command == "api":
-        # a word that spells a send counts wherever it stands: the table may be behind a newer gh
-        sends = any(name in API_SEND_OPTIONS for name, _ in options) \
-            or any(word.split("=", 1)[0] in API_SEND_SPELLINGS or word.startswith("-X") for word in args)
-    else:
-        sends = call.command not in ("", "search") and call.verb not in READ_VERBS
     found = [("command", call.command)]
-    if not sends and not call.apart:
+    if only_reads(args):
         found.append(("read", ""))
     if (call.command, call.verb) == ("secret", "set") and not call.apart:
         found.append(("stored", ""))
     stdin, files = sent_beside(call, args, options)
     if stdin:
         found.append(("stdin", ""))
+    if (call.command, call.verb) == ("variable", "set") \
+            and not any(name in ("body", "env-file") and value for name, value in options):
+        found.append(("piped", ""))
     found += [("file", path) for path in files]
     found.append(("end", ""))
     return found

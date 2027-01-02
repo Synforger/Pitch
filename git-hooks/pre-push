@@ -25,7 +25,7 @@
 # stdin format (per git hooks docs):
 #   <local-ref> SP <local-sha> SP <remote-ref> SP <remote-sha> LF
 # A remote-sha of all zeros = new branch on the remote.
-# A local-sha  of all zeros = branch delete (skipped, no diff to scan).
+# A local-sha  of all zeros = branch delete (no diff to scan; the protected-branch rule still holds).
 #
 # Range calculation: scanners/destinations/dest-known.py (`range`) alone decides which
 # commits each ref sends and whether the push rewrites history; see its
@@ -212,7 +212,7 @@ load_kin() {
     kin_file="$(python3 "${compiled}" "${dest_tool}" kin "${push_url:-${remote_name}}" "${revs_of_range[@]}")" || { kin_file=""; return 1; }
 }
 # refused_protected <remote ref> <remote sha> — whether the push-flow rule refuses this ref: PR
-# merges happen server-side, so a direct local push to main/develop is a process violation. The
+# merges happen server-side, so a direct local push to main/develop, or its deletion, is a process violation. The
 # initial push that creates the branch on the remote is the one legitimate case, and a remote with
 # no pull requests at all has no such flow to bypass. GUARD_ALLOW_PROTECTED_PUSH=1 is the audited
 # escape hatch.
@@ -356,9 +356,10 @@ at_once() {
     local local_ref local_sha remote_ref remote_sha names ref_scanner plan change revspec dest_env kin_env
     names="$(mktemp)"
     while read -r local_ref local_sha remote_ref remote_sha; do
-        { [ -z "${local_ref}" ] || [ "${local_sha}" = "${zero}" ]; } && continue
+        [ -z "${local_ref}" ] && continue
         refused_protected "${remote_ref}" "${remote_sha}" && { rm -f "${names}"; return 1; }
-        printf '%s\n' "${local_ref}" >> "${names}"
+        [ "${local_sha}" = "${zero}" ] && continue
+        printf '%s\n' "${local_ref}" "${remote_ref}" >> "${names}"
     done <<< "${ref_lines}"
     if [ "${corpus_only}" = "0" ]; then
         ref_scanner="$(dispatcher::locate_anon_scanner || true)"
@@ -405,19 +406,22 @@ scanned=()
 while read -r local_ref local_sha remote_ref remote_sha; do
     [ -z "${local_ref}" ] && continue
 
+    if refused_protected "${remote_ref}" "${remote_sha}"; then
+        refused_what="direct push to"
+        [ "${local_sha}" != "${zero}" ] || refused_what="deleting"
+        printf '[pre-push] %s %s refused (use a PR; set GUARD_ALLOW_PROTECTED_PUSH=1 to override once)\n' "${refused_what}" "${remote_ref}" >&2
+        any_leak=1
+        continue
+    fi
+
     # delete push — nothing outgoing to scan
     if [ "${local_sha}" = "${zero}" ]; then
         continue
     fi
 
-    if refused_protected "${remote_ref}" "${remote_sha}"; then
-        printf '[pre-push] direct push to %s refused (use a PR; set GUARD_ALLOW_PROTECTED_PUSH=1 to override once)\n' "${remote_ref}" >&2
-        any_leak=1
-        continue
-    fi
-
     # Ref-name scan: a branch or tag name is published as-is on the remote,
-    # so it crosses the same boundary as file content.
+    # so it crosses the same boundary as file content. The name the remote takes
+    # is the published one; the local name is judged with it.
     if [ "${corpus_only}" = "0" ]; then
         ref_scanner="$(dispatcher::locate_anon_scanner || true)"
         if [ -z "${ref_scanner}" ]; then
@@ -425,9 +429,9 @@ while read -r local_ref local_sha remote_ref remote_sha; do
             exit 1
         fi
         ref_tmp="$(mktemp)"
-        printf '%s\n' "${local_ref}" > "${ref_tmp}"
+        printf '%s\n' "${local_ref}" "${remote_ref}" > "${ref_tmp}"
         if ! ANON_SCAN_PATHS="${ref_tmp}" bash "${ref_scanner}" >/dev/null 2>&1; then
-            printf '[pre-push] ref name %s matches the word list — rename the branch/tag before pushing\n' "${local_ref}" >&2
+            printf '[pre-push] ref name %s (sent as %s) matches the word list — rename the branch/tag before pushing\n' "${local_ref}" "${remote_ref}" >&2
             rm -f "${ref_tmp}"
             any_leak=1
             continue

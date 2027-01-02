@@ -16,8 +16,8 @@
 # Env / flags:
 #   --range <A>..<B>  required. Only supports two-dot ranges (`A..B`).
 #   --auto            skip the interactive confirmation prompt.
-#   --dry-run         print the plan (commit count + replacements file
-#                     preview) without touching history.
+#   --dry-run         print the plan (commit count + number of replacement
+#                     rules, never a rule) without touching history.
 #
 # Safety guards (any failure = abort, no history mutation):
 #   1. --range is required and must be `A..B` form.
@@ -171,11 +171,8 @@ anon-fix plan
   mode         : $([ "${DRY_RUN}" -eq 1 ] && echo dry-run || echo apply)
 INFO
 
+# The rules are the word list itself: a dry run says how many there are and shows none.
 if [ "${DRY_RUN}" -eq 1 ]; then
-    echo ""
-    echo "-- expressions.txt preview (first 8 rules) --"
-    head -8 "${expressions_file}"
-    echo "..."
     exit 0
 fi
 
