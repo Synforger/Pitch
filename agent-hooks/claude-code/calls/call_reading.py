@@ -90,7 +90,11 @@ class CallReading:
         if not found:
             return ()
         named = self._runs_by_name()
-        return tuple((source, _placed(source, named=named)) for source in found)
+        # zsh sets no BASH_SOURCE: a script it runs is not at the place that word would be written out to
+        run = program_runs.run_of(list(self._call.words), self._call.cwd, line.current())
+        zsh = run is not None and readings._shell_of(self._call.words[0], run[1], found[0].text) == "zsh"
+        return tuple((source, None if zsh and "BASH_SOURCE" in source.text else _placed(source, named=named))
+                     for source in found)
 
     @functools.cached_property
     def handed_lines(self) -> tuple[str, ...]:

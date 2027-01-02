@@ -1835,3 +1835,12 @@ each_in() {
         "E=; echo w > \"\${E:+${PERSONAL}/}x\"" "rm -f \"\${E:-o}/x\"" "cp w \"\${E:-/tmp}/x\"" \
         "echo \"\${E:-${PERSONAL}}\""
 }
+
+@test "area-guard: a script zsh runs has no BASH_SOURCE to take its folder from" {
+    local work="${H}/work"
+    mkdir -p "${work}"
+    printf 'D="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"\necho w > "$D/x"\n' > "${work}/s.sh"
+    read_case
+    each_in "${PERSONAL}" denied "zsh ${work}/s.sh"
+    each_in "${PERSONAL}" passed "bash ${work}/s.sh"
+}
