@@ -32,6 +32,10 @@ _REACHES_UNSEEN_MODULES = frozenset({"gc", "ctypes", "inspect"})
 _REACHES_UNSEEN_ATTRIBUTES = frozenset({"__dict__", "__globals__", "__builtins__", "f_globals", "f_locals",
                                         "f_back", "modules"})
 
+#: The builtins that reach an attribute of the object they are handed, which reaches `sys.argv` only where `sys`,
+#: its words or the name "argv" is handed to them, and each of those counts by itself.
+_ATTRIBUTE_CALLS = frozenset({"getattr", "setattr", "delattr"})
+
 class _WordsRefused(Exception):
     """The parser the reading built would have refused the words it was given (argparse exits)."""
 
@@ -56,11 +60,18 @@ class _Arguments(ast.NodeTransformer):
     `sys.argv[0]` is the script's name, which is none of the words. What the reading cannot follow
     (a name that takes the rest of the words, a parser built another way or passed on) is left as it is."""
 
-    def __init__(self, words: list[str], *, running: bool = False, shifted: bool = False) -> None:
+    def __init__(self, words: list[str], *, running: bool = False, shifted: bool = False, looking: bool = False,
+                 ungiven: str = "") -> None:
         """`running`: for which file the code runs, each word is written where it stands even where the code may
-        change the words later (`exec`, `del sys.argv[0]`). `shifted`: as after such a `del`, the words from 0 on."""
+        change the words later (`exec`, `del sys.argv[0]`). `shifted`: as after such a `del`, the words from 0 on.
+        `looking`: for where to look after the call, so a module the code registers by its name
+        (`sys.modules[name] = module`) and an attribute it reaches on an object (`getattr`, `setattr`) change no
+        word. `ungiven`: the string written for a word the command does not hand; with it, `sys.argv[0]`, which is
+        no word of the command, is left as the code has it."""
         self._argv = list(words) if shifted else ["", *words]
         self._running = running
+        self._looking = looking
+        self._ungiven = ungiven
         self._modules: set[str] = set()
         self._names: set[str] = set()
         self._spaces: dict[str, dict[str, ast.expr]] = {}   # a name given parse_args() -> option name -> its word
@@ -111,10 +122,12 @@ class _Arguments(ast.NodeTransformer):
         if self._is_argv(node.value) and isinstance(node.ctx, ast.Load):
             index = node.slice
             if isinstance(index, ast.Constant) and isinstance(index.value, int):
+                if index.value == 0 and self._ungiven:
+                    return node
                 try:
                     return ast.Constant(self._argv[index.value])
                 except IndexError:
-                    return ast.Constant("")
+                    return ast.Constant(self._ungiven)
             if (words := self._words_of(node)) is not None:
                 return ast.List([ast.Constant(word) for word in words], ast.Load())
         return self.generic_visit(node)
@@ -157,11 +170,13 @@ class _Arguments(ast.NodeTransformer):
                 if not self._only_read(node, parents, counts):
                     return True
             elif isinstance(node, ast.Attribute) and (node.attr == "argv" or node.attr in _REACHES_UNSEEN_ATTRIBUTES):
-                return True
+                if not (self._looking and self._registers_a_module(node, parent, parents)):
+                    return True
             elif isinstance(node, ast.Name) and node.id in self._modules:
                 if not (isinstance(parent, ast.Attribute) and parent.value is node and not parent.attr.startswith("_")):
                     return True
-            elif isinstance(node, ast.Name) and node.id in DYNAMIC and node.id not in counts:
+            elif isinstance(node, ast.Name) and node.id in DYNAMIC and node.id not in counts \
+                    and not (self._looking and node.id in _ATTRIBUTE_CALLS):
                 handed = parent.args if isinstance(parent, ast.Call) and parent.func is node else []
                 if not (node.id == "vars" and len(handed) == 1 and isinstance(handed[0], ast.Name)
                         and handed[0].id not in imported):
@@ -170,6 +185,11 @@ class _Arguments(ast.NodeTransformer):
                   and not isinstance(parent, ast.Expr)):
                 return True
         return False
+
+    def _registers_a_module(self, node: ast.Attribute, parent: ast.AST | None, parents: dict[int, ast.AST]) -> bool:
+        """Whether `node` is the `sys.modules` of `sys.modules[name] = module`."""
+        return (node.attr == "modules" and isinstance(node.value, ast.Name) and node.value.id in self._modules
+                and isinstance(parent, ast.Subscript) and parent.value is node and isinstance(parent.ctx, ast.Store))
 
     def _only_read(self, node: ast.AST, parents: dict[int, ast.AST], counts: dict[str, int]) -> bool:
         """Whether this use of `sys.argv` (or a name taken from it) reads the words and hands on nothing that

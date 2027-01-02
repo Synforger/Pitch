@@ -35,8 +35,9 @@ call of the session put it there. So are the record Claude Code keeps of a sessi
 history of what was typed (`~/.claude*/history.jsonl`): the entry guard lets no call write one, and each grows as the
 sessions go on, so a look would read it whole again and again. So is the key it keeps for each session that runs
 (`~/.claude*/sessions/<process>.<digest>.key`), which another session told to remove it would take from the one it is of.
-So is the signature it keeps of the limits it was handed (`~/.claude*/policy-limits.json.signature.json`), which it
-writes anew on its own, while the file holds that alone.
+So is the signature it keeps of the limits and of the settings it was handed
+(`~/.claude*/{policy-limits,remote-settings}.json.signature.json`), which it writes anew on its own, while the file
+holds that alone.
 Of a file the guard did not hand over by its own path (one below a folder it handed over is none), whose it is
 goes by when it changed and where the calls then running were: only in another session's call at that place, it is
 theirs and left out; in one of theirs there and in one of this session's, it cannot be told, so it is told with a
@@ -96,7 +97,7 @@ import monitor_calls  # noqa: E402
 import records as conversation_records  # noqa: E402
 import session_state  # noqa: E402
 import walk_rests  # noqa: E402
-from path_forms import compared_names, holds, holds_below, resolved  # noqa: E402
+from path_forms import compared_names, from_root, holds, holds_below, resolved  # noqa: E402
 from shared_checks import SharedChecks, stamps_of  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
@@ -486,6 +487,7 @@ def _files_below(folder: Path, *, deep: bool, deadline: float,
     With `after`, what was listed after that moment serves (`reused`), and of the files listed with their times only
     those that changed since `since` or came in with a folder are given. With `resumed`, the walk goes on with
     those folders (`_CutOff.left`) in place of `folder`. The time is asked once `at_least` entries have been read.
+    A folder met on the data volume is walked once, spelled from the root (`_spelled_once`).
     Nothing in the guard's marks folder is given or left for later (`_marks_place`)."""
     kept, own = _marks_place()
     # (NAMED or not, the time it changed, turned round, its path, what `moved` says): the least is read next
@@ -498,7 +500,7 @@ def _files_below(folder: Path, *, deep: bool, deadline: float,
             return
     else:
         waiting = []
-        for path, came in resumed:
+        for path, came in dict((from_root(path), came) for path, came in resumed).items():
             if Path(path).is_relative_to(kept):   # left by a walk made before this one was kept out
                 continue
             with contextlib.suppress(OSError):
@@ -519,7 +521,7 @@ def _files_below(folder: Path, *, deep: bool, deadline: float,
         if _in_kernel_view(where):
             continue
         try:
-            listing = iter(_listing(where, after))
+            listing = _spelled_once(_listing(where, after), folder)
             for entry in listing:
                 if read >= at_least and time.monotonic() > deadline:
                     raise _CutOff(functools.partial(_not_reached, itertools.chain([entry], listing), waiting,
@@ -535,6 +537,20 @@ def _files_below(folder: Path, *, deep: bool, deadline: float,
                     yield Path(path), moved_at
         except OSError:
             continue
+
+
+def _spelled_once(listing: Iterable[tuple[str, str, bool, int | None]],
+                  top: Path) -> Iterator[tuple[str, str, bool, int | None]]:
+    """`listing`, met by a walk of `top`, with each folder of the data volume that stands at the root too spelled
+    from the root (path_forms.from_root), and without it where the walk comes to it by that spelling: a folder is
+    walked once, and what is found in it is compared as it is spelled everywhere else. What only the volume holds is
+    as it was, and so is the walking of a folder the root reaches by a link alone (`/home`), which no walk follows."""
+    for name, path, is_dir, changed_ns in listing:
+        if is_dir and (short := from_root(path)) != path:
+            if holds(top, Path(short)) and not os.path.islink(short):
+                continue
+            path = short
+        yield name, path, is_dir, changed_ns
 
 
 def _not_reached(entries: Iterable[tuple[str, str, bool, int | None]], waiting: list[tuple], *, deep: bool,
@@ -1151,7 +1167,7 @@ class _Look:
         looked = 0
         while looked < len(rest.files) and (looked < WALK_STEP or time.monotonic() <= deadline):
             path, moved_at = rest.files[looked]
-            self._add(Path(path), moved_at=moved_at, named=named, rest=rest)
+            self._add(Path(from_root(path)), moved_at=moved_at, named=named, rest=rest)
             looked += 1
         if files := rest.files[looked:]:
             return rest._replace(files=files)

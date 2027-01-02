@@ -31,15 +31,21 @@ runs() {
     done
 }
 
-@test "handed locale: a key handed to a shell as a LANG or LC_* is refused for what ssh sends from inside it" {
+# handed_from_inside <machine> — ssh to it from inside a shell that was handed a key as a LANG or LC_*.
+handed_from_inside() {
     setup_gate
-    local host
-    for host in demo "${OTHER_HOST}"; do
-        stopped "LC_X=${KEY} sh -c 'ssh ${host} uptime'" "LC_X=${KEY} dash -c 'ssh ${host} uptime'" \
-            "LC_X=${KEY} zsh -c 'ssh ${host} uptime'" "export LC_X=${KEY}; bash -c 'ssh ${host} uptime'" \
-            "env LC_X=${KEY} bash -c 'ssh ${host} uptime'" "LANG=${KEY} sh -c 'ssh ${host} uptime'" \
-            "T=${KEY}; LC_X=\$T sh -c 'ssh ${host} uptime'" "LC_X=${KEY} sh -c \"sh -c 'ssh ${host} uptime'\""
-    done
+    stopped "LC_X=${KEY} sh -c 'ssh $1 uptime'" "LC_X=${KEY} dash -c 'ssh $1 uptime'" \
+        "LC_X=${KEY} zsh -c 'ssh $1 uptime'" "export LC_X=${KEY}; bash -c 'ssh $1 uptime'" \
+        "env LC_X=${KEY} bash -c 'ssh $1 uptime'" "LANG=${KEY} sh -c 'ssh $1 uptime'" \
+        "T=${KEY}; LC_X=\$T sh -c 'ssh $1 uptime'" "LC_X=${KEY} sh -c \"sh -c 'ssh $1 uptime'\""
+}
+
+@test "handed locale: a key handed to a shell as a LANG or LC_* is refused for what ssh sends from inside it" {
+    handed_from_inside demo
+}
+
+@test "handed locale: ... to a machine no line names either" {
+    handed_from_inside "${OTHER_HOST}"
 }
 
 @test "handed locale: ... and for what scp, rsync, sftp and a SendEnv send from inside it" {
