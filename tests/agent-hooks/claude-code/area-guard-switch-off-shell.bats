@@ -847,6 +847,7 @@ refused_as_setting() {
         "python3 -c 'import sys; open(sys.argv[1],\"w\").write(\"x\")' ${t}" \
         "perl -e 'unlink(\$ARGV[0])' ${t}" "ruby -e 'File.delete(ARGV[0])' ${t}" \
         "node -e 'require(\"fs\").unlinkSync(process.argv[1])' ${t}" \
+        "ruby -e '\$stdout.reopen(ARGV[0], \"w\"); \$stdout.write(1)' ${t}" \
         "bash -c 'python3 -c \"import os,sys; os.unlink(sys.argv[1])\" \"\$1\"' _ ${t}" \
         "K=${t}; python3 -c 'import os,sys; os.remove(sys.argv[1])' \"\$K\""
 }
@@ -864,7 +865,10 @@ refused_as_setting() {
 @test "area-guard: code of the line that only reads the setting it is handed, or writes a file of the repository, passes" {
     session_files
     local c t="${GUARD_CONFIG_DIR}/areas.txt"
+    printf 'process.stdout.write(require("fs").readFileSync(process.argv[2]))\n' > "${H}/show.js"
     for c in "python3 -c 'import sys; print(open(sys.argv[1]).read())' ${t}" \
+             "node ${H}/show.js ${t}" "node -e 'process.stderr.write(require(\"fs\").readFileSync(process.argv[1]))' ${t}" \
+             "ruby -e '\$stdout.write(File.read(ARGV[0]))' ${t}" "ruby -e 'STDERR.write(IO.readlines(ARGV[0]))' ${t}" \
              "python3 - ${t} <<'E'"$'\nimport sys\nprint(open(sys.argv[1]).read())\nE' \
              "perl -ne 'print' ${t}" "ruby -e 'puts File.read(ARGV[0])' ${t}" \
              "node -e 'console.log(require(\"fs\").readFileSync(process.argv[1],\"utf8\"))' ${t}" \
