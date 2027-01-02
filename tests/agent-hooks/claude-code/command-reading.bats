@@ -763,3 +763,42 @@ PY
     run python3 -B "${BATS_TEST_TMPDIR}/grown.py" "${GUARD_ROOT}"
     [ "${status}" -eq 0 ] || { echo "${output}"; return 1; }
 }
+
+# The tokens every reader of a line's words goes by (_common/shell_lines.py split_punctuated) are the ones shlex gives,
+# character for character, and an open quote or escape is refused with shlex's own words.
+@test "command reading: a line is split into the tokens shlex gives, and refused where shlex refuses it" {
+    run python3 -I - "${GUARD_ROOT}" <<'PY'
+import itertools, random, shlex, sys
+
+sys.path.insert(0, sys.argv[1] + "/_common")
+from shell_lines import split_punctuated
+
+
+def by_shlex(text):
+    lexer = shlex.shlex(text, posix=True, punctuation_chars=True)
+    lexer.whitespace_split, lexer.commenters = True, ""
+    return list(lexer)
+
+
+def answer(split, text):
+    try:
+        return split(text)
+    except ValueError as error:
+        return f"refused: {error}"
+
+
+def texts():
+    for alphabet, longest in ((("a", " ", "\n", "'", '"', "\\", ";", "<"), 5), (("\t", "\r", "#", "$", "(", "|", ">", "&", ")", "é", "\v"), 3)):
+        for size in range(longest + 1):
+            yield from map("".join, itertools.product(alphabet, repeat=size))
+    random.seed(1)
+    pieces = ["a", "bc", " ", "\n", "'", '"', "\\", ";", "&&", "<", ">>", "|", "(", "#", "$x", "=", "é", "\xa0", "\f", "\\\n"]
+    for _ in range(5000):
+        yield "".join(random.choice(pieces) for _ in range(random.randrange(40)))
+
+
+wrong = [text for text in texts() if answer(split_punctuated, text) != answer(by_shlex, text)]
+assert not wrong, [(text, answer(split_punctuated, text), answer(by_shlex, text)) for text in wrong[:5]]
+PY
+    [ "${status}" -eq 0 ] || { echo "${output}"; return 1; }
+}

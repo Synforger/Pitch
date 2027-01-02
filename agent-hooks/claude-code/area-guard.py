@@ -1832,10 +1832,8 @@ def line_tokens(line: str) -> tuple[str, ...]:
     judged = calls.line.current()
     read = with_substitutions_held(with_read_files_held(with_line_breaks(escaped_dollars.as_split(line)),
                                                         None if judged is None else judged.command))
-    lexer = shlex.shlex(read, posix=True, punctuation_chars=True)
-    lexer.whitespace_split = True
-    lexer.commenters = ""      # with_line_breaks left the comments out: a `#` inside a word (`$#`) is no comment
-    return tuple(lexer)
+    # with_line_breaks left the comments out: a `#` inside a word (`$#`) is no comment
+    return tuple(shell_lines.split_punctuated(read))
 
 
 # A word that, with the `(` after it, opens the list an array is set to (`F=(a b)`, `F+=(c)`).

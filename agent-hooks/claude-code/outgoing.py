@@ -144,7 +144,7 @@ from command_folder import CommandFolder  # noqa: E402
 from command_inputs import held_by  # noqa: E402
 from path_forms import resolved  # noqa: E402
 from shell_commands import NESTED, Command, Input, Word, expands, globs, program_of, simple_commands  # noqa: E402
-from shell_lines import with_line_breaks  # noqa: E402
+from shell_lines import split_punctuated, with_line_breaks  # noqa: E402
 from substitution_words import with_read_files_held, with_substitutions_held  # noqa: E402
 from later import later_part, later_pattern  # noqa: E402
 
@@ -450,12 +450,10 @@ def shell_words(command: str) -> list[str]:
     judged = calls.current()
     read = with_substitutions_held(with_read_files_held(with_line_breaks(escaped_dollars.as_split(command)),
                                                         None if judged is None else judged.command))
-    lexer = shlex.shlex(read, posix=True, punctuation_chars=True)
-    lexer.whitespace_split = True
-    lexer.commenters = ""      # with_line_breaks left the comments out: a `#` inside a word (`$#`) is no comment
     words: list[str] = []
     target = False
-    for word in lexer:
+    # with_line_breaks left the comments out: a `#` inside a word (`$#`) is no comment
+    for word in split_punctuated(read):
         if target:
             target = False
             continue
