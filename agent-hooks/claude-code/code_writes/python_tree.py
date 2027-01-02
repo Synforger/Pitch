@@ -464,6 +464,13 @@ def _is_number(node: ast.AST) -> bool:
     return isinstance(node, ast.Constant) and type(node.value) in (int, float)
 
 
+def _asks_if_true(node: ast.AST, part: ast.AST) -> bool:
+    """Whether `node` only asks whether its `part` is true, and hands it on to nothing."""
+    return isinstance(node, (ast.If, ast.While, ast.IfExp, ast.Assert)) and part is node.test \
+        or isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not) \
+        or isinstance(node, ast.comprehension) and part in node.ifs
+
+
 def _plain_targets(target: ast.AST) -> set[str] | None:
     """The names a loop's target binds, or None when it also puts a value elsewhere (`for self.x in ...`)."""
     if isinstance(target, ast.Name):

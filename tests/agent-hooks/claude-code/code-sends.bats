@@ -546,3 +546,8 @@ from_public() {
         "$(from_public "D=\$(mktemp -d); if true; then :; fi; cd \"\$D\"; git init -q; ${commit}")" \
         "$(from_public "D=${OWN}; for n in a; do :; done; cd \"\$D\"; ${commit}")"
 }
+
+@test "code-sends: a gh send that a heredoc passes through cat into Python is refused as fed straight to it" {
+    local code="import os; os.system('gh issue create --repo someone-else/fixture-repo -t a -b b')"
+    each denied "" "$(py "${code}")" $'cat <<\'EOF\' | python3\n'"${code}"$'\nEOF'
+}

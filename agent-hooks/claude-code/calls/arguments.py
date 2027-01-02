@@ -51,7 +51,20 @@ QUOTED_EACH = re.compile(r'"\$(?:@|\{@\})"')
 #: A word that needs no quoting wherever it stands in a command line.
 PLAIN_WORD = re.compile(r"[\w@%+=:,./~-]+")
 #: `shift` or `shift 2` standing at the head of a line, alone or ahead of a `;`.
-SHIFT_LEADS = re.compile(r"\s*shift(?:[ \t]+(\d+))?[ \t]*(?:;|$)")
+SHIFT_LEADS = re.compile(r"[ \t]*shift(?:[ \t]+(\d+))?[ \t]*(?:;|$)")
+#: A line of a script that only sets names, `local a=$1 b="$2"`, `c=$3; d=x`, `set -e`, and that cannot fail: a shell
+#: drops the rest of a line, a `shift` in it too, where a name may not be set or an expansion is none (`${x!}`, `$[1/0]`).
+#: A name all in capitals is none of these: a shell's own, which may be set to nothing or not at all, are spelled so.
+_HELD = r"""\$(?:\w+|[@*#?]|\{\w+(?::?[-+][^}"'`\\$(){\n]*)?\})"""
+_VALUE = rf"""(?:"(?:{_HELD}|[^"`\\$\n])*"|'[^'\n]*'|{_HELD}|[^\s"'`\\();&|<>#$])*"""
+_NAME = r"(?!(?:[A-Z0-9_]+|argv|status)\b)[A-Za-z_]\w*"
+_SETS = rf"(?:(?:local|declare|typeset|export)(?:[ \t]+{_NAME}(?:={_VALUE})?)+|{_NAME}={_VALUE}(?:[ \t]+{_NAME}={_VALUE})*" \
+        r"|set[ \t]+-[a-z]+(?:[ \t]+pipefail)?)"
+ONLY_SETS = re.compile(rf"[ \t]*(?:{_SETS}(?:[ \t]*;[ \t]*{_SETS})*[ \t]*;?[ \t]*)?(?:(?:^|(?<=[ \t;]))#.*)?")
+#: Such a line with a `shift` behind it. Where all ahead of it is such lines, the shift surely runs, and once.
+SHIFT_ENDS = re.compile(rf"(?P<sets>[ \t]*{_SETS}(?:[ \t]*;[ \t]*{_SETS})*)[ \t]*;[ \t]*shift(?:[ \t]+(?P<by>\d+))?[ \t]*;?[ \t]*")
+#: A word the shell may make none or several of, or the mark such a word is given (function_calls._bodies).
+NOT_ONE_WORD = re.compile(r"[$`*?\[{]|__word_\d+__")
 #: `for f in <list>; do` and `for f; do` (a loop over the arguments themselves).
 FOR_LOOP = re.compile(r"\bfor\s+(?P<variable>\w+)(?:\s+in\s+(?P<list>[^;\n]*?))?\s*(?:;|\n)\s*do\b")
 #: What takes a shell script's words where they cannot be read from the text.
@@ -710,14 +723,21 @@ def _without_shifts(code: str, words: list[str], keep_escaped: bool) -> tuple[st
     """(the script with each `shift` at its top level applied to what follows it, and whether one sits
     inside a block). The words of each stretch are written out here; the rest of the text is not touched."""
     depth, left, out, inside = 0, list(words), [], False
+    opening = not any(map(NOT_ONE_WORD.search, words))      # only names were set so far, and each word is one for sure
     before = ""
-    for line in code.splitlines():
+    # a line ends where the shell ends it: splitlines() also cuts at a form feed or a carriage return in a comment
+    for line in code.removesuffix("\n").split("\n"):
         shifted, ahead, before = False, before, before + line + "\n"
+        if opening and (ends := SHIFT_ENDS.fullmatch(line)) and int(ends["by"] or 1) <= len(left):
+            out.append(_filled(ends["sets"], left, keep_escaped))
+            left = left[int(ends["by"] or 1):]
+            continue
         while depth == 0 and (shift := SHIFT_LEADS.match(line)):
             if line[shift.end():].strip() and not _shift_runs(ahead, int(shift.group(1) or 1), left):
                 break
             left = left[int(shift.group(1) or 1):]
             line, shifted = line[shift.end():], True
+        opening = opening and ONLY_SETS.fullmatch(line) is not None
         if shifted and not line.strip():
             continue
         inside = inside or bool(re.search(r"\bshift\b", line))

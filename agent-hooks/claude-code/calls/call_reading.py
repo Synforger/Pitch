@@ -90,7 +90,12 @@ class CallReading:
         if not found:
             return ()
         named = self._runs_by_name()
-        return tuple((source, _placed(source, named=named)) for source in found)
+        # zsh sets no BASH_SOURCE: a script it runs is not at the place that word would be written out to
+        named_so = any("BASH_SOURCE" in source.text for source in found)
+        run = program_runs.run_of(list(self._call.words), self._call.cwd, line.current()) if named_so else None
+        zsh = run is not None and readings._shell_of(self._call.words[0], run[1], found[0].text) == "zsh"
+        return tuple((source, None if zsh and "BASH_SOURCE" in source.text else _placed(source, named=named))
+                     for source in found)
 
     @functools.cached_property
     def handed_lines(self) -> tuple[str, ...]:
@@ -264,7 +269,7 @@ def _placed(source: Source, *, named: bool) -> tuple[Source, bool] | None:
     text, sure = arguments.with_own_place(source.text, source.file, source.arguments, named=named)
     if (run_named := arguments.with_run_names(text, source.text)) != text:
         text, sure = run_named, False       # read beside the script, never in its place
-    text = with_script_calls(text)          # what a function of the script is handed is what it writes
+    text = with_script_calls(text, source.arguments)  # what a function of the script is handed is what it writes
     sure = sure and not moves_past_definitions(source.text)
     if text == source.text \
             or agent_tooling.is_committed_script(source.file, source.text, guard_places.agents_folder()) \

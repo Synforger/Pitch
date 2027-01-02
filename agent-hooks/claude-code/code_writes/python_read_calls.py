@@ -13,8 +13,8 @@ from code_writes.python_tables import (
     WRAPPING_DECORATORS, _NAME_REACHERS, _PLAIN_METHOD_DECORATORS, _VALUE_BUILTINS, _local_writes, _opens,
     _receiver_writes)
 from code_writes.python_tree import (
-    _data_attribute, _given_in, _is_new, _is_number, _joins_text, _member_names, _part_of_module_value, _plain_targets,
-    _pure, _self_name)
+    _asks_if_true, _data_attribute, _given_in, _is_new, _is_number, _joins_text, _member_names, _part_of_module_value,
+    _plain_targets, _pure, _self_name)
 
 
 class _ReadCalls:
@@ -73,15 +73,16 @@ class _ReadCalls:
 
     def _is_entry_field(self, node: ast.Attribute) -> bool:
         """Whether `node` is a field of data of an archive's entry: read off a name every binding of which gives it
-        entries (`for entry in archive.infolist()`, `entry = archive.getinfo(name)`)."""
+        entries (`for entry in archive.infolist()[:6]`, `entry = archive.getinfo(name)`)."""
         if node.attr not in ENTRY_FIELDS or not isinstance(node.value, ast.Name):
             return False
         given = self._values.get(node.value.id, [])
         if not given or len(given) != self._counts.get(node.value.id):
             return False
         for value in given:
-            while isinstance(value, ast.Call) and self._dotted(value.func) in SAME_ENTRIES and value.args:
-                value = value.args[0]
+            while (part := isinstance(value, ast.Subscript) and isinstance(value.slice, ast.Slice)) \
+                    or isinstance(value, ast.Call) and self._dotted(value.func) in SAME_ENTRIES and value.args:
+                value = value.value if part else value.args[0]
             if not (isinstance(value, ast.Call) and isinstance(value.func, ast.Attribute)
                     and value.func.attr in ENTRY_GIVERS):
                 return False
@@ -102,11 +103,13 @@ class _ReadCalls:
         return {id(each) for part in found for each in ast.walk(part)}
 
     def _used_up(self, node: ast.AST) -> bool:
-        """Whether the value of `node` goes no further than where it stands: it is compared, written into an f-string,
+        """Whether the value of `node` goes no further than where it stands: it is compared, asked whether it is true
+        (the test of an `if`, a `while` or a comprehension, a `not`), written into an f-string,
         used as a subscript or handed by position to a builtin that only makes text or a number of it, or joined into a
         text written out (`", ".join(…)`), alone or as the element of a comprehension, or it stands in a sum with a
         number written there (`entry.flag_bits & 0x800`), where a function or a method is an error. What is taken out
-        of it (by a subscript, a loop's name, an attribute or a method call on it), and what a `*` gives (a list may be
+        of it (by a subscript, a loop's name, an attribute or a method call on it), what an `and` or an `or` may
+        give of it, and what a `*` gives (a list may be
         repeated by it), is followed to where that goes, and has to end the same way: handed to a call, given a name,
         returned or put into a list, it may be a method that is called later. The loop names a value of the answer yes
         was followed through are kept (_used_up_names), as many loops of one file give the same name."""
@@ -116,7 +119,7 @@ class _ReadCalls:
             part = pending.pop()
             while True:
                 above = self._parents[id(part)]
-                if isinstance(above, (ast.Compare, ast.FormattedValue, ast.Expr)) \
+                if isinstance(above, (ast.Compare, ast.FormattedValue, ast.Expr)) or _asks_if_true(above, part) \
                         or isinstance(above, ast.Subscript) and part is above.slice \
                         or isinstance(above, ast.Call) and part in above.args \
                         and (self._makes_a_value(above.func) or _joins_text(above.func)):
@@ -125,7 +128,7 @@ class _ReadCalls:
                     and _is_number(above.right if part is above.left else above.left)
                 if by_number and not isinstance(above.op, ast.Mult):
                     break
-                if by_number or isinstance(above, ast.Subscript) \
+                if by_number or isinstance(above, (ast.Subscript, ast.BoolOp)) \
                         or isinstance(above, (ast.GeneratorExp, ast.ListComp)) and part is above.elt \
                         and isinstance(joined := self._parents[id(above)], ast.Call) and _joins_text(joined.func):
                     part = above

@@ -97,6 +97,38 @@ def path_value(name: str, before: str, after: str, texts: Sequence[str]) -> str 
     return value if beside and len(value) <= LONGEST_PART and PATH_PART.fullmatch(value) else None
 
 
+def settled(word: str, values: dict[str, str], unsure: set[str]) -> str:
+    """`word` with each default of a name the line is sure of answered: the name's value, or the word spelled."""
+    def one(found: re.Match) -> str:
+        name, operator, given = found.groups()
+        if name not in values or name in unsure:
+            return found.group(0)
+        stands = bool(values[name]) or not operator.startswith(":")
+        if operator.endswith("+"):
+            return given if stands else ""
+        return values[name] if stands else given
+
+    if "${" not in word:
+        return word
+    return shell_assignments.SPELLED_DEFAULT.sub(one, word)
+
+
+def spelled_defaults(word: str) -> list[str]:
+    """`word` as the defaults it spells would make it, where that reads otherwise: each taken, and once more with
+    the word of each `+` left out."""
+    if "${" not in word:
+        return []
+    found: list[str] = []
+    for left_out in (False, True):
+        read = word
+        for _ in range(NESTED_DEFAULTS):        # a nested one is read from the inside out
+            read = shell_assignments.SPELLED_DEFAULT.sub(
+                lambda m: "" if left_out and m.group(2).endswith("+") else m.group(3), read)
+        if read != word and read not in found:
+            found.append(read)
+    return found
+
+
 def written_out(word: str, texts: Sequence[str]) -> str:
     """`word` with each variable of the environment it reads written out as its path (path_value), and the default of
     one the environment does not hold. Every other variable stays as written."""

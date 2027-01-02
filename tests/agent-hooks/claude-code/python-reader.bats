@@ -852,6 +852,32 @@ $1"
     done
 }
 
+@test "python reader: an attribute asked whether it is true hands nothing on, and what an or may give of it is followed" {
+    local body
+    for body in "print('a' if found.bits else 'b')" \
+                "print('a' if not found.bits & 0x800 else 'b')" \
+                'print(found.name or found.bits)' \
+                'print([row for row in (1, 2) if found.bits])' \
+                'kept = not found.bits' \
+                $'if found.bits and found.more:\n    print("a")' \
+                $'while found.bits:\n    print("a")' \
+                $'for row in found.rows or ():\n    print(row)'; do
+        asked_of "${body}"
+        passed || { echo "refused: ${body}"; echo "${output}"; return 1; }
+    done
+    for body in 'kept = found.ops if found.bits else None' \
+                'kept = found.bits or found.ops' \
+                'run(found.ops if found.bits else None)' \
+                '(found.ops or print)(1)' \
+                '(found.ops if found.bits else print)(1)' \
+                $'for step in found.ops or ():\n    step()' \
+                $'if (step := found.ops):\n    step()' \
+                "print('a' if found.write_text else 'b')"; do
+        asked_of "${body}"
+        denied "${TRANSCRIPT_REASON}" || { echo "not refused: ${body}"; return 1; }
+    done
+}
+
 @test "python reader: an attribute in a sum with a written number hands nothing on, one it may only be repeated by is followed" {
     local body
     for body in 'print(found.bits & 0x800)' \

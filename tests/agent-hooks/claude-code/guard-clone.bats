@@ -2128,3 +2128,44 @@ each_passed() {
     bash_in "${H}" "git -C ${H}/third ${move}"; passed
     agent Write file_path "${H}/third/.git/packed-refs"; passed
 }
+
+@test "guard clone: words split from a text the code holds are read as for a list written so" {
+    local f="${G}/a.txt" body
+    for body in "c = 'ls $f'.split(); c[0] = 'rm'; subprocess.run(c)" \
+                "c = 'cat $f'.split(); c.insert(0, 'rm'); subprocess.run(c)" \
+                "open('x $f'.split()[1], 'w')" "a, b = 'x $f'.split(); open(b, 'w')"; do
+        printf 'import subprocess\n%s\n' "${body}" > "${H}/s.py"
+        bash_in "${H}" "python3 ${H}/s.py"
+        refused_as_clone || { echo "not refused as the clone's: ${body}: ${output}"; return 1; }
+    done
+    ask_setup
+    for body in "subprocess.run('ls $f'.split())" \
+                "subprocess.run('python3 ${H}/${HOOK_LINK} may-write s a'.split())"; do
+        printf 'import subprocess\n%s\n' "${body}" > "${H}/s.py"
+        bash_in "${H}" "python3 ${H}/s.py"
+        passed || { echo "refused: ${body}: ${output}"; return 1; }
+    done
+}
+
+# long_sum <count> — a line of Python that adds that many strings, as deep a tree as that.
+long_sum() { printf "x = 'a'"; printf " + 'a'%.0s" $(seq "$1"); }
+
+@test "guard clone: a long expression beside a split of a held text is read, and passes" {
+    ask_setup
+    printf "import subprocess\n%s\nw = 'a b'.split()\nprint(x, w)\n" "$(long_sum 900)" > "${H}/s.py"
+    bash_in "${H}" "python3 ${H}/s.py"
+    passed || { echo "refused: ${output}"; return 1; }
+    bash_in "${H}" $'python3 <<\'E\'\n'"$(long_sum 900)"$'\nw = \'a b\'.split()\nprint(x, w)\nE'
+    passed || { echo "refused: ${output}"; return 1; }
+}
+
+@test "guard clone: a long expression beside words split and then changed still holds the clone" {
+    local f="${G}/a.txt" body
+    for body in "c = 'ls $f'.split(); c[0] = 'rm'; subprocess.run(c)" \
+                "n = 'é—語'; open('語 $f'.split()[1], 'w')" \
+                $'# 番\nc = (\'ls \'\n     \'語 '"$f"$'\').split(\n); c.insert(0, \'rm\'); subprocess.run(c)'; do
+        printf 'import subprocess\n%s\n%s\n' "$(long_sum 900)" "${body}" > "${H}/s.py"
+        bash_in "${H}" "python3 ${H}/s.py"
+        refused_as_clone || { echo "not refused as the clone's: ${body}: ${output}"; return 1; }
+    done
+}
