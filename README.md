@@ -5233,7 +5233,9 @@ _common/            guard_places.py: where every setting, mark and cache sits
                     (read by the hooks, the scanners and the scripts);
                     guard_registration.py: whether a Claude Code settings file
                     registers the guard's entry hook (read by doctor.sh and the entry guard);
-                    trials.py: the checks on trial, what a machine says of them and their record
+                    trials.py: the checks on trial, what a machine says of them and their record;
+                    judging_git.py: the git the guard runs about a repository while it judges,
+                    which runs none of the programs that repository's settings name
 configs/            anon-words.example.txt, the format of a word list
 skills/             the plugin's skills (guard-settings), listed by
                     .claude-plugin/ (plugin.json and marketplace.json)

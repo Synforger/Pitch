@@ -36,6 +36,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
 import guard_places  # noqa: E402
+import judging_git  # noqa: E402
 from path_forms import resolved  # noqa: E402
 
 LEDGER = guard_places.marks_folder() / "left-outside"
@@ -216,10 +217,9 @@ def _git(*words: str, folder: Path | None = None, limit_s: float | None = GIT_LI
     if folder is not None:
         # git sets these for a hook, and with them `-C <folder>` takes the folder for the top of the work tree
         env = {name: value for name, value in os.environ.items() if name not in ("GIT_DIR", "GIT_WORK_TREE")}
-        words = ("-C", str(folder), *words)
     try:
-        ran = subprocess.run(["git", "--no-optional-locks", "-c", "core.fsmonitor=false", *words], env=env,
-                             capture_output=True, encoding="utf-8", errors="surrogateescape", timeout=limit_s)
+        ran = judging_git.run(words, folder=folder, env=env, capture_output=True, encoding="utf-8",
+                              errors="surrogateescape", timeout=limit_s)
     except (OSError, subprocess.TimeoutExpired):
         return None
     return ran.stdout if ran.returncode == 0 else None

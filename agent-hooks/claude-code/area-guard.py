@@ -170,6 +170,7 @@ import force_push  # noqa: E402
 import given_variables  # noqa: E402
 import glob_starts  # noqa: E402
 import guard_places  # noqa: E402
+import judging_git  # noqa: E402
 import kept_names  # noqa: E402
 import hand_writes  # noqa: E402
 import ide_attachments  # noqa: E402
@@ -1022,8 +1023,7 @@ def main_root(folder: Path) -> Path | None:
     top = repo_root(folder)
     if path_checks.kind(folder) != path_checks.FOLDER:
         return top
-    import subprocess
-    r = subprocess.run(["git", "-C", str(folder), "rev-parse", "--git-common-dir"], capture_output=True, text=True)
+    r = judging_git.run(["rev-parse", "--git-common-dir"], folder=folder, capture_output=True, text=True)
     if r.returncode != 0:
         return top
     common = real(r.stdout.strip(), str(folder))
@@ -1196,9 +1196,7 @@ def repo_root(path: Path) -> Path | None:
 
 def _toplevel(folder: Path) -> Path | None:
     """The repository git says `folder` lies in, None for none."""
-    import subprocess   # loaded where it is used, here and below: most calls ask git nothing
-    r = subprocess.run(["git", "-C", str(folder), "rev-parse", "--show-toplevel"],
-                       capture_output=True, text=True)
+    r = judging_git.run(["rev-parse", "--show-toplevel"], folder=folder, capture_output=True, text=True)
     return real(r.stdout.strip()) if r.returncode == 0 else None
 
 
@@ -5221,9 +5219,7 @@ def held_as(clone: Path, commit: str) -> frozenset[str]:
 
 def clone_git_says(clone: Path, *words: str, stdin: str | None = None) -> str | None:
     """What a git in a clone prints, or None when it does not end well."""
-    import subprocess
-
-    done = subprocess.run(["git", "-C", str(clone), *words], capture_output=True, text=True, input=stdin)
+    done = judging_git.run(words, folder=clone, capture_output=True, text=True, input=stdin)
     return done.stdout if done.returncode == 0 else None
 
 
@@ -6953,9 +6949,9 @@ def tracked_files(folder: str) -> tuple[Path, ...] | None:
     import subprocess
 
     try:
-        done = subprocess.run(["git", "-C", folder, "ls-files", "-z", "--", "."], capture_output=True,
-                              stdin=subprocess.DEVNULL, timeout=GIT_TRACKED_TIMEOUT_S, check=False,
-                              env={**os.environ, "LC_ALL": "C"})
+        done = judging_git.run(["ls-files", "-z", "--", "."], folder=folder, capture_output=True,
+                               stdin=subprocess.DEVNULL, timeout=GIT_TRACKED_TIMEOUT_S, check=False,
+                               env={**os.environ, "LC_ALL": "C"})
     except (OSError, subprocess.SubprocessError):
         return None
     if done.returncode != 0:
@@ -8750,10 +8746,9 @@ def push_urls(repo: Path, named: str | None, settings: Sequence[str] = ()) -> li
     call's own `-c` words that move a push (PUSH_MOVING_KEYS), as git takes them. [""] for a word that is no remote, no
     URL and no folder, and that nothing rewrites. Raises RuntimeError, which refuses the call, where a git in a
     repository fails: the answer it did not give reads as a push to nowhere."""
-    import subprocess
 
     def git(*args: str) -> str:
-        done = subprocess.run(["git", "-C", str(repo), *settings, *args], capture_output=True, text=True)
+        done = judging_git.run([*settings, *args], folder=repo, capture_output=True, text=True)
         # `config --get` ends 1 for a key that is not set; a folder in no repository has no push to place
         if done.returncode not in ((0, 1) if args[0] == "config" else (0,)) and repo.is_dir() and any(
                 os.path.lexists(folder / ".git") for folder in (repo, *repo.parents)):
@@ -9663,17 +9658,15 @@ def code_write_marks(command: str, cwd: str, areas) -> list[area_marks.AreaMark]
 
 
 def has_head(repo: Path) -> bool:
-    import subprocess
-    return subprocess.run(["git", "-C", str(repo), "rev-parse", "--verify", "-q", "HEAD"],
-                          capture_output=True).returncode == 0
+    return judging_git.run(["rev-parse", "--verify", "-q", "HEAD"], folder=repo,
+                           capture_output=True).returncode == 0
 
 
 def status_paths(top: Path, here: Path, untracked: str, pathspecs: tuple[str, ...] = ()) -> list[Path] | None:
     """The changed files `git status` lists from `here` (limited to `pathspecs` when given), as paths
     under the repository's top, a rename or copy with its source; None when git fails."""
-    import subprocess
-    r = subprocess.run(["git", "-C", str(here), "status", "--porcelain", "-z", f"--untracked-files={untracked}",
-                        *(["--", *pathspecs] if pathspecs else [])], capture_output=True, text=True)
+    r = judging_git.run(["status", "--porcelain", "-z", f"--untracked-files={untracked}",
+                         *(["--", *pathspecs] if pathspecs else [])], folder=here, capture_output=True, text=True)
     if r.returncode != 0:
         return None
     entries = [e for e in r.stdout.split("\0") if e]
@@ -9692,11 +9685,10 @@ def commit_takes(top: Path, here: Path, scope: commit_scope.CommitScope | None) 
     """The changed files a commit run at `here` takes: what is staged, what the command's `git add`
     names, every tracked change with `-a`, and the paths named on the commit. With no scope (the
     command does not tell) every change counts, untracked files too. None when git fails."""
-    import subprocess
     if scope is None:
         return status_paths(top, top, "all")
-    staged = subprocess.run(["git", "-C", str(top), "diff", "--cached", "--name-only", "-z", "--no-renames"],
-                            capture_output=True, text=True)
+    staged = judging_git.run(["diff", "--cached", "--name-only", "-z", "--no-renames"], folder=top,
+                             capture_output=True, text=True)
     if staged.returncode != 0:
         return None
     found = [top / name for name in staged.stdout.split("\0") if name]
@@ -9712,7 +9704,6 @@ def handoff_commit_refusal(repo: Path, areas, scope: commit_scope.CommitScope | 
     """Why a commit in this repository is not a handoff (a change it takes outside every handoff
     folder, or a changed text the scan refuses), or None. The changes it takes come from `scope`
     (commit_takes); a change left in the working tree that the commit does not take is not read."""
-    import subprocess
     top = repo_root(repo)
     if top is None:
         return "it is not a repository"
@@ -9726,12 +9717,12 @@ def handoff_commit_refusal(repo: Path, areas, scope: commit_scope.CommitScope | 
             return f"{path} is outside every handoff folder"
         folders.setdefault(folder, []).append(path)
     for folder, changed in folders.items():
-        diff = subprocess.run(["git", "-C", str(top), "diff", "HEAD", "--", *map(str, changed)],
-                              capture_output=True, text=True).stdout if has_head(top) else ""
+        diff = judging_git.run(["diff", "HEAD", "--", *map(str, changed)], folder=top,
+                               capture_output=True, text=True).stdout if has_head(top) else ""
         text = "\n".join(line[1:] for line in diff.splitlines() if line.startswith("+") and not line.startswith("+++"))
         for path in changed:
-            tracked = subprocess.run(["git", "-C", str(top), "ls-files", "--error-unmatch", str(path)],
-                                     capture_output=True).returncode == 0
+            tracked = judging_git.run(["ls-files", "--error-unmatch", str(path)], folder=top,
+                                      capture_output=True).returncode == 0
             try:
                 if path_checks.kind(path) == path_checks.FILE and not tracked:
                     text += "\n" + path.read_text(encoding="utf-8", errors="replace")
@@ -10105,8 +10096,7 @@ code_writes.python.only_reads = reads_only
 
 
 def git_config(repo: Path, *args: str) -> str:
-    import subprocess
-    return subprocess.run(["git", "-C", str(repo), "config", *args], capture_output=True, text=True).stdout.strip()
+    return judging_git.run(["config", *args], folder=repo, capture_output=True, text=True).stdout.strip()
 
 
 def unguarded(repo: Path, scope: bool = True) -> str | None:
@@ -10141,8 +10131,7 @@ def has_remote(repo: Path) -> bool:
     top = repo_root(repo)
     if top is None:
         return False
-    import subprocess
-    r = subprocess.run(["git", "-C", str(top), "remote"], capture_output=True, text=True)
+    r = judging_git.run(["remote"], folder=top, capture_output=True, text=True)
     return r.returncode != 0 or bool(r.stdout.strip())
 
 
@@ -10812,7 +10801,7 @@ def git_answer(repo: str, *args: str) -> str:
     import subprocess
 
     try:
-        done = subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True, stdin=subprocess.DEVNULL,
+        done = judging_git.run(args, folder=repo, capture_output=True, text=True, stdin=subprocess.DEVNULL,
                               timeout=GIT_ASK_TIMEOUT_S)
     except (OSError, ValueError, subprocess.SubprocessError):
         return ""
@@ -11390,8 +11379,8 @@ def common_git_folder(folder: Path) -> Path | None:
     """The git folder the repository at `folder` keeps its settings in (a worktree shares its clone's), or None."""
     import subprocess
     try:
-        asked = subprocess.run(["git", "-C", str(folder), "rev-parse", "--path-format=absolute", "--git-common-dir"],
-                               capture_output=True, text=True, timeout=GIT_ASK_TIMEOUT_S)
+        asked = judging_git.run(["rev-parse", "--path-format=absolute", "--git-common-dir"], folder=folder,
+                                capture_output=True, text=True, timeout=GIT_ASK_TIMEOUT_S)
     except (OSError, subprocess.TimeoutExpired):
         return None
     return real(asked.stdout.strip()) if asked.returncode == 0 and asked.stdout.strip() else None
