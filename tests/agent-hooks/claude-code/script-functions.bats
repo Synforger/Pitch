@@ -137,6 +137,22 @@ passed_all() {
     passed_all "bash -c 'python3 \"\$0\"' read.py" "bash -c 'grep -c x \"\$0\"' ${KEPT}"
 }
 
+# run_by_word <file> — the ways the words behind the code of bash -c name the file its code runs.
+run_by_word() {
+    forms=("bash -c 'python3 \"\$1\"' _ $1" "bash -c 'python3 \"\${1}\"' _ $1" "bash -c 'x=\$1; python3 \"\$x\"' _ $1" \
+        "bash -c 'shift; python3 \"\$1\"' _ a $1" "bash -c 'python3 \"\$1\"' -- $1")
+}
+
+@test "script functions: a file the code of bash -c runs by a word behind it is read" {
+    local forms
+    printf '%s\n' 'open("x.txt")' > "${TOOL}/read.py"
+    printf '%s\n' "open('${KEPT}', 'w').write('x')" > "${TOOL}/write.py"
+    run_by_word write.py
+    refused_all "${forms[@]}"
+    run_by_word read.py
+    passed_all "${forms[@]}"
+}
+
 @test "script functions: a call that may not run takes the folder nowhere" {
     local number=0 call commands=()
     for call in 'false && go /tmp' 'true || go /tmp' 'if false; then go /tmp; fi' 'while false; do go /tmp; done' \
