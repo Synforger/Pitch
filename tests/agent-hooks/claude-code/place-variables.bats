@@ -98,3 +98,60 @@ judged() {
         "W=\$(mktemp -d); export AGENT_PLATFORM_ROOT=\$W; git clone -q ${REPO} \$W/r; cd \$W/r; git push ${SYNFORGER_URL} main" \
         "bash out.sh"
 }
+
+@test "place variables: a git that leaves nothing in history and sends nothing may reach past the new folders" {
+    local world='W=$(mktemp -d); export AGENT_PLATFORM_ROOT="$W/platform"; git init -q "$W/repo"'
+    local commit='git -C "$W/repo" commit -q --allow-empty -m x'
+    printf '%s\n' "${world//; /$'\n'}" "R=\$(git -C ${REPO} rev-parse --show-toplevel)" "git -C \"\$R\" status" \
+        "${commit}" > "${REPO}/reads.sh"
+    judged passed \
+        "${world}; git rev-parse --show-toplevel; ${commit}" \
+        "${world}; git log -1; git config user.name; git remote -v; git branch --show-current; ${commit}" \
+        "${world}; git add -A; git stash; git worktree add \$W/tree; ${commit}" \
+        "${world}; git -C \"\$(git rev-parse --show-toplevel)\" ls-files; ${commit}" \
+        "bash reads.sh" \
+        "AGENT_PLATFORM_ROOT=/tmp/x git merge-base HEAD main" \
+        'W=$(mktemp -d); export AGENT_PLATFORM_ROOT=$W/p GIT_CONFIG_GLOBAL=$W/c; git init -q --bare $W/o.git; git init -q $W/r; git -C $W/r commit -q --allow-empty -m x; git -C $W/r push -q $W/o.git HEAD' \
+        'W=$(mktemp -d); export AGENT_PLATFORM_ROOT=$W/p; git init -q $W/r; git -C $W/r merge -q other'
+}
+
+@test "place variables: a commit, a push, a gh write or a git that makes commits in a repository that was there is refused" {
+    local world='W=$(mktemp -d); export AGENT_PLATFORM_ROOT="$W/platform"; git init -q "$W/repo"'
+    printf '%s\n' "${world//; /$'\n'}" "git -C \"\$W/repo\" commit -q --allow-empty -m x" "git merge other" > "${REPO}/merges.sh"
+    printf 'git rebase main\n' > "${REPO}/rebases.sh"
+    judged denied \
+        "AGENT_PLATFORM_ROOT=/tmp/x git merge other" \
+        "AGENT_PLATFORM_ROOT=/tmp/x git cherry-pick abc123" \
+        "export AGENT_PLATFORM_ROOT=/tmp/x; git rebase main" \
+        "AGENT_PLATFORM_ROOT=/tmp/x git am f.patch" \
+        "AGENT_PLATFORM_ROOT=/tmp/x git revert --no-edit HEAD" \
+        "AGENT_PLATFORM_ROOT=/tmp/x git pull" \
+        "export ANON_TRUTH_PATH=/tmp/x; git -C \"\$UNSET_HERE\" merge other" \
+        "AGENT_PLATFORM_ROOT=/tmp/x bash rebases.sh" \
+        "bash merges.sh" \
+        "${world}; git rev-parse HEAD; git commit -q --allow-empty -m x" \
+        "${world}; git add -A; git -C \"\$W/repo\" commit -q --allow-empty -m x; git push origin main" \
+        "${world}; git worktree add \$W/tree; git -C \$W/tree commit -q --allow-empty -m x" \
+        "${world}; git -C \"\$W/repo\" commit -q --allow-empty -m x; gh pr create -t x -b y"
+}
+
+@test "place variables: a commit in a new folder passes where the line is not seen to make the repository there" {
+    printf '%s\n' 'W=$(mktemp -d)' 'export AGENT_PLATFORM_ROOT="$W/platform" KEPT="$W/kept"' \
+        'for repo in "$W/a" "$W/b"; do git -C "${repo}" init -q; done' 'unset KEPT' \
+        'git -C "$W/a" commit -q --allow-empty -m x' > "${REPO}/loop.sh"
+    judged passed "bash loop.sh"
+}
+
+@test "place variables: a new folder that may lead to a repository that was there takes no commit" {
+    local world='W=$(mktemp -d); export AGENT_PLATFORM_ROOT="$W/platform"'
+    local commit='git -C "$W/r" commit -q --allow-empty -m x'
+    judged denied \
+        "${world}; ln -s ${REPO} \$W/r; ${commit}" \
+        "${world}; git worktree add -q \$W/r; ${commit}" \
+        "${world}; bash -c \"git -C ${REPO} worktree add -q \$W/r\"; ${commit}" \
+        "${world}; cp -a ${REPO} \$W/r; ${commit}" \
+        "${world}; mv ${REPO} \$W/r; ${commit}" \
+        "${world}; git init -q --separate-git-dir=${REPO}/.git \$W/r; ${commit}" \
+        "${world}; git clone -q ${REPO} \$W/r; ${commit}; git -C \$W/r push origin HEAD" \
+        "${world}; unset W; git -C \"\$W\" commit -q --allow-empty -m x"
+}

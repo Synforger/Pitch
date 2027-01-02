@@ -8555,7 +8555,10 @@ def _send_places(command: str, cwd: str, depth: int, given: tuple[tuple[str, str
             for reason in reaching:
                 new.add_outside(reason)
             if lost and (sends or calls_of_git):
-                new.add_outside(f"git in a folder only known as it runs ({lost})")
+                unplaced = f"git in a folder only known as it runs ({lost})"
+                for reason in [unplaced] * bool(sends) + [new_repositories.with_kind(unplaced, sub, rest)
+                                                          for _, sub, rest, _ in calls_of_git]:
+                    new.add_outside(reason)
             stood = lost or standing.unread_name        # the word that leaves where the sends go from untold
             found.extend([] if stood else sends)
             unread.extend([stood] * len(sends) if stood else [])
@@ -8659,7 +8662,8 @@ def _send_places(command: str, cwd: str, depth: int, given: tuple[tuple[str, str
                                   (*settings, *sorted(under), *told)))
                 new.add_call((repo, *git_dirs), settings, sub, rest)
             elif sub:
-                new.add_outside(f"git {sub} in a folder only known as it runs ({place})")
+                new.add_outside(new_repositories.with_kind(
+                    f"git {sub} in a folder only known as it runs ({place})", sub, rest))
             if sub in ("commit", "push") and hooks_off:
                 skipping.append(hooks_off)
             if sub == "push" and untold:
@@ -10876,13 +10880,18 @@ def skip_variable(command: str, outside: tuple[str, ...], given: tuple[str, ...]
     code sets (`GUARD_X=1 python3 push.py`), which the code's own commands get in their environment. A git
     config of the command's own (new_repositories.CONFIG_VARIABLES), and another place for the guards' settings
     (skip_variables.PLACES: a test's own platform), pass where nothing of its git reaches past the repositories it
-    makes in new folders: `outside`, what does (send_places), is empty."""
+    makes in new folders: `outside`, what does (send_places), is empty. For another place alone, what leaves
+    nothing in history that was there and sends nothing (new_repositories.PlacePasses) may reach past them."""
     names = [*given, *variables_set(command)]
     if other := next((name for name in names if name not in new_repositories.CONFIG_VARIABLES
                       and not skip_variables.is_place(name)), None):
         return f"sends with {other} set"
+    kept = "git"
+    if not any(name in new_repositories.CONFIG_VARIABLES for name in names):
+        kept = "commit and push"
+        outside = tuple(reason for reason in outside if not isinstance(reason, new_repositories.PlacePasses))
     if names and outside:
-        return (f"sends with {names[0]} set; that passes only where every git of the command stays in a repository "
+        return (f"sends with {names[0]} set; that passes only where every {kept} of the command stays in a repository "
                 f"it makes in a folder of `mktemp -d` and sends nowhere else, and here: {outside[0]}")
     return None
 
@@ -11354,7 +11363,10 @@ def bypass(command: str, cwd: str, areas, depth: int = 0,
     hidden = skip_variables.hands_a_send_to_a_runner(command) or (
         not sends and not skipping and bool(skip_variables.MENTIONED.search(command))
         and skip_variables.hides_a_send(skip_texts(command)))
-    if not sends and not skipping and not hidden:
+    # `git merge`, `rebase` and the like make commits and are no send: only a moved place is held for them.
+    commits = any(isinstance(reason, new_repositories.CommitReach) for reason in outside) \
+        and any(skip_variables.is_place(name) for name in (*given, *variables_set(command)))
+    if not sends and not skipping and not hidden and not commits:
         return None
     if hidden:
         outside = (*outside, HIDDEN_SEND)
