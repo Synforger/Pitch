@@ -721,3 +721,45 @@ PY
     run python3 -B "${BATS_TEST_TMPDIR}/kept.py" "${GUARD_ROOT}"
     [ "${status}" -eq 0 ] || { echo "${output}"; return 1; }
 }
+
+@test "command reading: twice the heredocs hand the readers about twice the text" {
+    cat > "${BATS_TEST_TMPDIR}/grown.py" <<'PY'
+import importlib.util
+import sys
+
+root = sys.argv[1]
+sys.path[:0] = [root + "/agent-hooks/claude-code", root + "/_common"]
+spec = importlib.util.spec_from_file_location("area_guard", root + "/agent-hooks/claude-code/area-guard.py")
+guard = importlib.util.module_from_spec(spec)
+sys.modules["area_guard"] = guard
+spec.loader.exec_module(guard)
+
+handed = [0]
+
+
+def counted(real):
+    def read(text, *more, **options):
+        handed[0] += len(text)
+        return real(text, *more, **options)
+    return read
+
+
+for name in ("open_context", "line_tokens", "reread_tokens"):
+    setattr(guard, name, counted(getattr(guard, name)))
+
+
+def handed_for(heredocs):
+    handed[0] = 0
+    script = "".join(f"echo 'step {n} of the work, told at some length'\ncat <<END > out{n}\nline {n}\nEND\n"
+                     for n in range(heredocs))
+    assert len(list(guard.opened_heredocs(script))) == heredocs
+    return handed[0]
+
+
+once, twice = handed_for(150), handed_for(300)
+print(once, twice)
+assert 0 < once and twice < 3 * once
+PY
+    run python3 -B "${BATS_TEST_TMPDIR}/grown.py" "${GUARD_ROOT}"
+    [ "${status}" -eq 0 ] || { echo "${output}"; return 1; }
+}

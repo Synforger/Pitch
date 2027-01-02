@@ -8,7 +8,6 @@ commands inside, and the reader is what builds the two, so the three share this 
 
 from __future__ import annotations
 
-import os
 from collections.abc import Iterator
 
 from command_inputs import GROUPS, LEADS, PIPES
@@ -41,7 +40,7 @@ class Node:
     @property
     def name(self) -> str:
         program = self.program
-        return os.path.basename(program[0]) if program else ""
+        return program[0][program[0].rfind("/") + 1:] if program else ""     # os.path.basename, without its cost
 
 
 class Group(Node):
