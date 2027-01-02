@@ -11,11 +11,7 @@ only spells a send with the variable in front of it (`alias p='GUARD_X=1 git pus
 `process.env.GUARD_X`, `$ENV{GUARD_X}`) and spells a send, hides that send from the reader of the line's commands
 (`hides_a_send`).
 
-The variables that move where the guards read their settings and word lists (PLACES) count as the others do where
-they are given another place than the one the guards read now, or are taken away; a value that says the place they
-read now moves nothing.
-
-Judgement of the words of a command against the guard's own environment: it reads no file and asks no one.
+Judgement of the words of a command: it reads no file and asks no one.
 """
 
 from __future__ import annotations
@@ -26,18 +22,13 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
-from guard_places import ROOT_VARIABLE, master_words, platform_root  # noqa: E402
 from programs import registry  # noqa: E402
 from later import later_pattern  # noqa: E402
-
-#: The names that move where the guards read their settings and word lists (`_common/guard_places.py`), as a pattern.
-PLACES = rf"{ROOT_VARIABLE}|ANON_TRUTH_PATH"
 
 #: The names that switch the guards off, as a pattern: the ones of `GUARD_*`, the skip of `gh`, the file of the words
 #: the anonymity scan reads, the hook runner of husky, and git's own settings that reach a hook.
 NAMES = (r"GH_GUARD_SKIP|GUARD_[A-Z_]+|ANON_WORDS_FILE|HUSKY"
-         r"|GIT_CONFIG_(?:PARAMETERS|COUNT|KEY_\d+|VALUE_\d+|GLOBAL|SYSTEM|NOSYSTEM)"
-         rf"|{PLACES}")
+         r"|GIT_CONFIG_(?:PARAMETERS|COUNT|KEY_\d+|VALUE_\d+|GLOBAL|SYSTEM|NOSYSTEM)")
 
 #: A `GUARD_` name that a variable of the line completes (`GUARD_$X`, `GUARD_${X}_Y`): any name of the guards may be it.
 _BUILT_NAME = r"GUARD_[A-Z_]*\$(?:\{[^}]*\}|\w+)\w*"
@@ -59,15 +50,6 @@ _NAMED_BUT_PRINTF = re.compile(rf"(?<![\w.-])({_MAKERS}){_THEN_NAME}")
 _PRINTF_ENDS = re.compile(rf"\s-v{_THEN_NAME}")
 # `declare -p NAME` and `declare -f NAME` print what is there and make nothing.
 _PRINTS = re.compile(r"\s-[A-Za-z]*[pfF]")
-
-#: The value written after `NAME=`, where it is one word or one quoted string and no more.
-PLACE_VALUE = re.compile(r"""(?:"([^"]*)"|'([^']*)'|([^\s;&|()<>"'`]*))(?=[\s;&|()<>"'`]|$)""")
-# A name of PLACES taken out of the environment: `unset NAME`, `export -n NAME`, `env -u NAME`.
-TAKEN_AWAY = re.compile(
-    rf"(?<![\w.-])(?:unset|export[ \t]+-n|env(?=(?:[ \t]+[^\s;&|()]+)*?[ \t]+(?:-u|--unset)))"
-    rf"(?:[ \t]+[^\s;&|()]+)*?(?:[ \t]+|[ \t]+-u|[ \t]+--unset=)['\"]?({PLACES})(?!\w)")
-#: What follows a name in code that gives it a value, and not in code that only reads it.
-WRITTEN_IN_CODE = re.compile(r"""['"]?[\]}]?\s*=(?!=)|['"]?\s*:""")
 
 #: A name put in the environment of the program the code starts, as a language writes it: `os.environ["X"]`,
 #: `process.env.X`, `$ENV{X}`, `ENV["X"]`, `env: {X: …}`, `env=dict(X=…)`. Group 1 is the name.
@@ -103,47 +85,19 @@ def _named(text: str) -> re.Pattern:
 def spells_one(command: str) -> bool:
     """Whether the line of a command spells a setting of one of the names anywhere: the cheap test before its commands
     are read one by one (a name the shell cuts out of its quotes is read there, not here)."""
-    return bool(ASSIGNED.search(command) or _named(command).search(command) or LANG_ENV.search(command)
-                or TAKEN_AWAY.search(command))
-
-
-def _is_place(name: str) -> bool:
-    return bool(re.fullmatch(PLACES, name))
-
-
-def _keeps_place(found: re.Match[str], text: str) -> bool:
-    """Whether the setting `found` (ASSIGNED) of a name of PLACES says the place the guards read now."""
-    name, written = found.group(1), found.group(0)
-    if written.endswith(":="):      # `${NAME:=x}` gives a value to what has none
-        return name in os.environ
-    value = PLACE_VALUE.match(text, found.end())
-    now = platform_root() if name == ROOT_VARIABLE else master_words()
-    if written.endswith("+=") or value is None or now is None:
-        return False
-    spelled = next((part for part in value.groups() if part is not None), "")
-    for variable in ("HOME", name):
-        spelled = re.sub(rf"\$\{{{variable}\}}|\${variable}(?!\w)", lambda _: os.environ.get(variable, ""), spelled)
-    if not spelled or "$" in spelled or "`" in spelled:
-        return False
-    return os.path.normpath(os.path.expanduser(spelled)) == os.path.normpath(now)
+    return bool(ASSIGNED.search(command) or _named(command).search(command) or LANG_ENV.search(command))
 
 
 def set_in(text: str) -> list[str]:
     """The names of the guards' variables a text sets, in the order they stand: those written with a value
-    (ASSIGNED), those a language puts in its environment (LANG_ENV), those only named to a command that makes or
-    exports one (NAMED) and those of PLACES it takes away (TAKEN_AWAY). A name of PLACES counts only where its place
-    moves: not where it is given the place read now, read by code, or exported as it is."""
-    names = [found.group(1) for found in ASSIGNED.finditer(text)
-             if not (_is_place(found.group(1)) and _keeps_place(found, text))]
-    names += [found.group(1) for found in LANG_ENV.finditer(text)
-              if not _is_place(found.group(1)) or WRITTEN_IN_CODE.match(text, found.end(1))]
+    (ASSIGNED), those a language puts in its environment (LANG_ENV) and those only named to a command that makes or
+    exports one (NAMED)."""
+    names = [found.group(1) for found in ASSIGNED.finditer(text)]
+    names += [found.group(1) for found in LANG_ENV.finditer(text)]
     for found in _named(text).finditer(text):
         if found.group(1) in ("declare", "typeset") and _PRINTS.search(found.group(0)):
             continue
-        if found.group(1) in ("export", "declare", "typeset") and _is_place(found.group(2)):
-            continue
         names.append(found.group(2))
-    names += [found.group(1) for found in TAKEN_AWAY.finditer(text) if found.group(1) in os.environ]
     return names
 
 
