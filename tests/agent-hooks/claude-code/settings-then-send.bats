@@ -126,3 +126,24 @@ every_one() {
         cp "${H}/before.cfg" "${TOOL}/.git/config"
     done
 }
+
+@test "settings then send: a repository's settings file is known in whatever case it is spelled" {
+    every_one held \
+        "echo x >> .GIT/config && git push" \
+        "echo x >> ${H}/repos/TOOL/.git/config && git push" \
+        "echo x >> .git/CONFIG; git commit -m a"
+    every_one passed "echo x >> ${H}/repos/OTHER/.GIT/config && git push"
+}
+
+@test "settings then send: git's and ssh's own settings files are known in whatever case they are spelled" {
+    local c moved="[url \"a@example.invalid:\"]\\n\\tinsteadOf = git@github.com:\\n"
+    for c in "printf '${moved}' >> ~/.GITCONFIG" "echo x > ~/.SSH/config" \
+             "echo x > ~/.ssh/CONFIG" "cp ${H}/hooks/pre-push ~/.Config/Git/config"; do
+        bash_in "${TOOL}" "${c}"
+        denied "moves where git sends" || { echo "passed: ${c}: ${output}"; return 1; }
+    done
+    for c in "echo x > ${H}/repos/.SSH/config" "printf '${moved}' >> ${H}/org/GITCONFIG" "echo x > ~/.SSH/notes"; do
+        bash_in "${TOOL}" "${c}"
+        passed || { echo "refused: ${c}: ${output}"; return 1; }
+    done
+}

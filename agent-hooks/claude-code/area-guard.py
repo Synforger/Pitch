@@ -11377,9 +11377,9 @@ def settings_reach(target: Path, repository: Path) -> bool:
         return True
     common = common_git_folder(repository)
     if common is not None:
-        return common in target.parents
-    owner = Path(*target.parts[:target.parts.index(".git")])     # a repository that is not there yet
-    return repository == owner or owner in repository.parents
+        return holds_below(common, target)
+    owner = Path(*target.parts[:compared_names(target).index(".git")])     # a repository that is not there yet
+    return holds(owner, repository)
 
 
 def written_settings_sent(command: str, cwd: str) -> str | None:
