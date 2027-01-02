@@ -21,8 +21,8 @@ Each changed file is held to four things:
 - copies: text of the documents of other areas (send-scan.py `judge_handed`), where the session has
   read something that comparison would count.
 - secret: key values (scanners/secrets/secret-scan.py), but not where keys are kept by rule, nor in a browser's
-  own profile (browser_profiles.py), nor in a file of node_modules that the call changed without naming a place
-  there (installed_files.py).
+  own profile (browser_profiles.py), nor in a file of node_modules or of what uv unpacked in its cache that the
+  call changed without naming a place there (installed_files.py).
 
 A folder the command line spells a path of (or the folder of a file it spells), where it is another boundary's, is
 looked at too, wherever the word stands: as a script's argument, in the list of a loop, inside a string. A file
