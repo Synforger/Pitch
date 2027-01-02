@@ -51,7 +51,10 @@ of the message once a leading `[voice]` or `[aloud]`, blanks, line breaks and `�
 out is one or more such words and nothing else, in either letter case. It is for a word as short as
 a "yes", which as a phrase would also be found inside other talk. Anything left over, quoted or
 pasted text too, or a question mark anywhere, and the message orders nothing by these words. Such
-lines are read from orders.txt alone, and `!` tails say nothing of them.
+lines are read from orders.txt alone, and `!` tails say nothing of them. Such a word does not say what
+it answers, so it orders only what the agent asked last: the blocks that end its last reply before the
+message, with nothing said after them (ending_calls). A block of an earlier reply, or one the reply
+goes on from, was not what the operator answered.
 
 A client may have the operator write on the screen of a row of its Deck, which shows no block of
 the conversation. It types those words as they are and ends them with a line of their own,
@@ -140,6 +143,8 @@ SENTENCE_END = later_pattern(r"[。．！!\n]")
 HEAD_MARKS = later_pattern(r"^(?:\s*\[(?:voice|aloud)\])+")
 #: What may stand in and around the words of a message made of `=` words alone.
 BETWEEN_WORDS = later_pattern(r"[\s、。,.！!]+")
+#: What a refusal says of where the block has to stand for a message of `=` words.
+ENDS_THE_REPLY = "when the block ends your last reply, with no word after it"
 # Line breaks `str.splitlines()` splits at that JSON writes as they are, and their escapes.
 LINE_BREAKS_IN_JSON = str.maketrans({c: f"\\u{ord(c):04x}" for c in "\x85\u2028\u2029"})
 # A tool whose last part says it drafts keeps the text in the operator's own account, when drafting is all its
@@ -520,6 +525,28 @@ def shown_calls(text: str) -> list[dict[str, str]]:
     return calls
 
 
+def ending_calls(text: str) -> list[dict[str, str]]:
+    """The calls a reply shows at its very end: nothing follows their blocks but other such blocks."""
+    calls: list[dict[str, str]] = []
+    end = len(text)
+    for block in reversed(list(BLOCK.finditer(text))):
+        if text[block.end():end].strip():
+            break
+        calls += shown_calls(block.group())
+        end = block.start()
+    return calls
+
+
+def calls_answered(before: list[dict], message: str) -> list[dict[str, str]]:
+    """The shown calls a message that orders a send can mean. `before` is the conversation's rows since the
+    operator's previous message. A phrase names the act, so it reaches each block of those replies; a message of
+    `=` words alone answers what was asked last, the blocks that end the last reply."""
+    replies = [text for row in before if row.get("type") == "assistant" and (text := text_of(content(row))).strip()]
+    if holds_phrase(message, *phrases()):
+        return [call for text in replies for call in shown_calls(text)]
+    return ending_calls(replies[-1]) if replies else []
+
+
 def value(v) -> str | None:
     """The input value as the shown text spells it; None when it counts as absent."""
     if v is None or v is False or v == "" or v == [] or v == {}:
@@ -589,11 +616,11 @@ def how_to_show(tool: str, args: dict) -> str:
             counted += f" or goes on with {', '.join(tails)}"
         if alone:
             counted += (f". So does a message made of nothing but these words and punctuation: {', '.join(alone)} "
-                        f"(`=` lines)")
+                        f"(`=` lines), {ENDS_THE_REPLY}")
     elif alone:
         counted = (f"Only a message made of nothing but these words and punctuation counts as the order: "
-                   f"{', '.join(alone)} (`=` lines of orders.txt); one that holds anything else, or asks (`?`), "
-                   f"does not")
+                   f"{', '.join(alone)} (`=` lines of orders.txt), {ENDS_THE_REPLY}; one that holds anything else, "
+                   f"or asks (`?`), does not")
     else:
         counted = "orders.txt names no words, so nothing counts as the operator's order"
     block = block_for(tool, args)
@@ -663,8 +690,7 @@ def answered_elsewhere(opened: str, tool: str, args: dict, after: list[dict]) ->
     if not orders_a_send(message):
         return f"the operator's words this message carries do not order the send. {show}", None
     before = said[-2][0] if len(said) > 1 else -1
-    matching = sum(1 for r in history[before + 1:last] if r.get("type") == "assistant"
-                   for c in shown_calls(text_of(content(r))) if same(c, tool, args))
+    matching = sum(1 for c in calls_answered(history[before + 1:last], message) if same(c, tool, args))
     if not matching:
         return (f"the sending tab {tab} did not show this call just before the operator's answer (a ```send "
                 f"block with the same tool and the same input). {show}"), None
@@ -706,9 +732,7 @@ def ordered(tool: str, args: dict, event: dict | None) -> tuple[str | None, Orde
                 f"no send: the order is given in this conversation. {show}"), None
     if not orders_a_send(message):
         return f"the operator's last message orders no send. {show}", None
-    shown = [c for r in history[before + 1:last] if r.get("type") == "assistant"
-             for c in shown_calls(text_of(content(r)))]
-    matching = sum(1 for c in shown if same(c, tool, args))
+    matching = sum(1 for c in calls_answered(history[before + 1:last], message) if same(c, tool, args))
     if not matching:
         return (f"this call is not one the agent showed just before the operator's answer (a ```send "
                 f"block with the same tool and the same input). {show}"), None

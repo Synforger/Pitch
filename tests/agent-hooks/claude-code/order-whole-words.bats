@@ -88,6 +88,60 @@ print("\n".join(map(repr, wrong)))
     denied "already been spent"
 }
 
+# block — COMMAND in a send block.
+block() { printf '```send\ntool: Bash\ncommand:\n%s\n```' "${COMMAND}"; }
+
+@test "order words: such a reply orders only a block that ends the reply just before it" {
+    local n=0 after
+    # another reply asked something else since
+    shown
+    replied "Another thing: shall the file be named A?"
+    said "はい"
+    call toolu_a
+    denied "when the block ends your last reply"
+    # a relayed message and the reply to it stand between
+    shown
+    said "$(printf '%s:\nthe build is done' "${RELAYED}")"
+    replied "The build is done. Shall I go on?"
+    said "はい"
+    call toolu_b
+    denied "when the block ends your last reply"
+    # the reply goes on after the block, with a question mark or without
+    for after in 'By the way, shall the file be named A?' '資料の名前は A にしますか。'; do
+        n=$((n + 1))
+        replied "$(block)"$'\n\n'"${after}"
+        said "はい"
+        call "toolu_c${n}"
+        denied "when the block ends your last reply"
+    done
+    # the operator said something else in between
+    shown
+    said "wait"
+    replied "I wait."
+    said "はい"
+    call toolu_d
+    denied "when the block ends your last reply"
+}
+
+@test "order words: a block that ends the reply is ordered after words, work and other blocks" {
+    replied "Shall the file be named A?"
+    row '{type: "assistant", message: {role: "assistant", content: [{type: "tool_use", id: "t", name: "Read", input: {}}]}}'
+    replied "I would open this page:"$'\n\n'"$(block)"$'\n\n```send\ntool: Bash\ncommand:\ncpc device app open --url https://example.org/?q=1\n```\n'
+    row '{type: "assistant", message: {role: "assistant", content: [{type: "tool_use", id: "t", name: "Read", input: {}}]}}'
+    said "はい"
+    call
+    passed
+}
+
+@test "order words: a phrase of its own line still reaches every block shown since the last message" {
+    printf 'send it\n' >> "${GUARD_CONFIG_DIR}/orders.txt"
+    shown
+    replied "Another thing: shall the file be named A?"
+    said "send it"
+    call
+    passed
+}
+
 @test "order words: a = line orders from orders.txt alone, not from a file an agent may add to" {
     printf '>%s\n' "${RELAYED}" > "${GUARD_CONFIG_DIR}/orders.txt"
     printf '=はい\n' > "${GUARD_CONFIG_DIR}/openings.txt"
@@ -113,6 +167,16 @@ print("\n".join(map(repr, wrong)))
         "${RELAYED}" "${SENDER}")"
     call
     passed
+    # the sender went on to something else before the operator's yes there
+    T="${H}/.claude/projects/work/s2.jsonl"
+    shown
+    replied "Another thing: shall the file be named A?"
+    said "はい"
+    T="${here}"
+    said "$(printf '%s:\n<agent-message from="x" session="%s">\n<operator-said>\nはい\n</operator-said>\ngo\n</agent-message>' \
+        "${RELAYED}" "${SENDER}")"
+    call toolu_4
+    denied "did not show this call"
     said "$(printf '%s:\n<agent-message from="x" session="%s">\n<operator-said>\nはい\n</operator-said>\ngo\n</agent-message>' \
         "${FAR}" "${SENDER}")"
     call toolu_2

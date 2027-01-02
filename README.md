@@ -4628,6 +4628,11 @@ neither does a message with a question mark, quoted or pasted text, or anything
 else left over. `!` tails say nothing of these lines, and they are read from
 `orders.txt` alone.
 
+Such a word does not say what it answers, so it orders only what the agent asked
+last: the blocks that end its last reply before the message. A block of an
+earlier reply, or one the reply goes on from with another sentence, is not
+ordered by it; the agent shows the block again, at the end.
+
 With no `orders.txt`, nothing is ever ordered. Only a message the operator
 typed counts, whether it opens a turn or is typed while the agent works; a
 tool's result, a task's notice, a hook's text and a subagent's conversation
