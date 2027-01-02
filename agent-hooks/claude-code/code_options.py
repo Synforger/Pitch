@@ -93,10 +93,25 @@ def program_file(tool: str, args: Sequence[str]) -> tuple[str, list[str]] | None
             break
         if word in options:
             return (args[at + 1], list(args[at + 2:])) if at + 1 < len(args) else None
-        for option in options:      # `-fx.awk`, `--file=x.awk`
-            joined = option + ("=" if option.startswith("--") else "")
-            if word.startswith(joined) and len(word) > len(joined):
-                return word[len(joined):], list(args[at + 1:])
+        if (file := _joined(word, options)) is not None:
+            return file, list(args[at + 1:])
+    return None
+
+
+def assigned_values(tool: str, args: Sequence[str]) -> list[str]:
+    """The values each `name=value` of `program_assigns` (`-v c=x`) hands the program of a `tool` that takes_program."""
+    options = registry.words_of(tool, "code", "program_assigns")
+    assigned = [args[at + 1] for at, word in enumerate(args[:-1]) if word in options]
+    assigned += [joined for word in args if (joined := _joined(word, options)) is not None]
+    return [value for each in assigned if (value := each.partition("=")[2])]
+
+
+def _joined(word: str, options: frozenset[str]) -> str | None:
+    """What an option of `options` carries in its own word (`-fx.awk`, `--file=x.awk`), or None."""
+    for option in options:
+        head = option + ("=" if option.startswith("--") else "")
+        if word.startswith(head) and len(word) > len(head):
+            return word[len(head):]
     return None
 
 
@@ -119,6 +134,8 @@ def _program_words(tool: str, args: Sequence[str]) -> list[HandedCode]:
             at += 1
         elif word in valued:
             at += 1
+        elif (code := _joined(word, handing)) is not None:      # `--source='…'`
+            handed.append(HandedCode(at - 1, code, attached=True))
         elif not (len(word) > 1 and word[0] == "-"):
             operand = at - 1
             break
