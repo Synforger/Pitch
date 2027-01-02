@@ -637,7 +637,8 @@ def look(sheet: dict, *, limit_s: float = math.inf) -> tuple[list[str], list[str
             refused, notes = kept_first(session, refused, notes, sheet["env"])
     if sheet["handed"] is not None:
         try:
-            reasons = handed_reasons(sheet["handed"], session, passed, deadline=deadline, put_off=put_off)
+            with hand_after.timed("handed"):
+                reasons = handed_reasons(sheet["handed"], session, passed, deadline=deadline, put_off=put_off)
             call_changes.got_through(session, check="handed")
         except Exception as error:  # noqa: BLE001 -- what the look before found is still told
             reasons = [failed("the files left for the operator (handed)", error)]

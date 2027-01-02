@@ -36,10 +36,12 @@ MOVING_KEYS = {
 LOOSE_KEY = later_pattern(r"insteadof|pushinsteadof|url|pushurl|sshcommand|gitproxy|\w*proxy\w*|sslverify|sslcainfo"
                        r"|sslcapath|helper", re.I)
 
-#: A section header (`[url "x"]`, `[core]`) or a key with a value after it, in the order a text has them. `\t` and
-#: `\n` written as two characters (a command's `printf` text) stand for the blanks they print.
+#: A section header (`[url "x"]`, `[core]`) or a key with a value after it, in the order a text has them.
 _PIECE = re.compile(r"\[\s*(?P<section>[A-Za-z][\w.-]*)(?:\s+\"[^\"]*\")?\s*\]|(?P<key>[A-Za-z][\w-]*)\s*=\s*(?P<value>[^\n]*)")
-_BLANKS = re.compile(r"\\[nt]")
+#: What `\n` written as two characters may stand for, each read on its own: a blank, inside a value of a file, which
+#: keeps the value whole, and the end of a line, as `printf`, `echo -e` and `$'…'` write it, which keeps a value from
+#: taking in the settings after it. `\t` is a blank either way.
+LINE_BREAKS = (" ", "\n")
 
 #: The keys a `git config` writes, as it is given them on the command line: `url.<x>.insteadOf`, `remote.<x>.url`,
 #: `include.path`, `core.sshCommand`, `http.<url>.proxy`, `credential.helper`.
@@ -68,12 +70,18 @@ SSH_FILES = (".ssh/config",)
 
 
 def moving_settings(text: str, *, repository: bool = False) -> set[str]:
+    """The settings _moving_as_read finds in `text` under either reading of its `\\n` (LINE_BREAKS)."""
+    return set().union(*(_moving_as_read(text, line_break, repository) for line_break in LINE_BREAKS))
+
+
+def _moving_as_read(text: str, line_break: str, repository: bool) -> set[str]:
     """The settings a text of a git config file puts that move a send, as `section.key = value` (the section's own name,
-    lower-cased, without its subsection). A key before any section header counts by its name alone (LOOSE_KEY). With
-    `repository`, the text is a repository's own file, and only the keys of REPO_MOVING_KEY count."""
+    lower-cased, without its subsection), with `\\n` of two characters read as `line_break`. A key before any section
+    header counts by its name alone (LOOSE_KEY). With `repository`, the text is a repository's own file, and only the
+    keys of REPO_MOVING_KEY count."""
     found: set[str] = set()
     section = ""
-    for piece in _PIECE.finditer(_BLANKS.sub(" ", text)):
+    for piece in _PIECE.finditer(text.replace("\\t", " ").replace("\\n", line_break)):
         if piece.group("section"):
             section = piece.group("section").lower()
             continue
@@ -93,8 +101,29 @@ def moving_settings(text: str, *, repository: bool = False) -> set[str]:
 
 def added_settings(new: str, old: str = "", *, repository: bool = False) -> list[str]:
     """The settings of `new` that move a send and that `old` (the text it takes the place of) did not hold, in order of
-    their names: a file written back with the lines it already had adds none."""
-    return sorted(moving_settings(new, repository=repository) - moving_settings(old, repository=repository))
+    their names: a file written back with the lines it already had adds none. The two are compared under each reading of
+    `\\n` on its own, so a value changed past one is still a change."""
+    return sorted(set().union(*(
+        _moving_as_read(new, line_break, repository) - _moving_as_read(old, line_break, repository)
+        for line_break in LINE_BREAKS)))
+
+
+def spelled_keys(strings: list[str], *, repository: bool = False) -> list[str]:
+    """What `strings`, those a code spells, name of the settings that move a send: a setting of a file's text
+    (moving_settings), the header of a section every key of which moves one, a key as `git config` takes it
+    (`credential.helper`), or a key's name alone, as a parser of such a file is handed it. With `repository`, the keys of
+    a repository's own file (REPO_MOVING_KEY)."""
+    loose = REPO_LOOSE_KEY if repository else LOOSE_KEY
+    found: set[str] = set()
+    for text in strings:
+        found |= moving_settings(text, repository=repository)
+        word = text.strip()
+        if loose.fullmatch(word) or moves(word, repository=repository):
+            found.add(word)
+        if not repository:
+            found |= {f"[{piece.group('section')}]" for piece in _PIECE.finditer(text)
+                      if (piece.group("section") or "").lower() in MOVING_SECTIONS}
+    return sorted(found)
 
 
 def moves(key: str, *, repository: bool = False) -> bool:

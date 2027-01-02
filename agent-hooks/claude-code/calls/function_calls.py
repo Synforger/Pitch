@@ -44,6 +44,9 @@ NAME = re.compile(r"[^=\s$`'\"(){}]+")
 QUOTED_ONE = re.compile(r'"\$(\{[1-9]\}|[1-9])"')
 #: A body that declares variables of its own: what it sets must not be read as the caller's.
 OWN_VARIABLES = re.compile(r"(?<![\w$-])(?:local|declare|typeset)\s")
+#: What is left where a body stood that was moved behind its one call: a `:` with a word of the guard's own, so that
+#: a body a line writes itself (`{ :; }`) is not read as one.
+MOVED = ": __guard_moved_body__;"
 #: A line that may hand a shell's `-c` code words of its own.
 HANDS = re.compile(r"\s-[A-Za-z]*c\s[\s\S]*\$(?:[0-9@*]|\{[0-9@*])")
 #: `$0` in the code of a `-c`, and an `awk` line, whose `$0` is its own.
@@ -217,7 +220,7 @@ class _Filling:
         end = 0
         for first, stop, name in sorted((*spans[0], name) for name, spans in (moved or {}).items() if len(spans) == 1):
             if first >= end and name in self.filled - self.late:     # one defined inside another goes with it
-                edits.append((first, stop, " :; "))
+                edits.append((first, stop, f" {MOVED} "))
                 end = stop
         for first, stop, text in sorted(edits, reverse=True):
             line = line[:first] + text + line[stop:]
@@ -435,6 +438,11 @@ def _defined(code: str) -> dict[str, _Function]:
         found[name] = _Function(code[tokens[opener].end:tokens[closer].start], tokens[opener].value == "{", True)
         at = closer + 1
     return found
+
+
+def defined_bodies(code: str) -> dict[str, str]:
+    """The body of each function `code` defines at its top, by name."""
+    return {name: function.body for name, function in _defined(code).items()} if DEFINES.search(code) else {}
 
 
 def moves_past_definitions(code: str) -> bool:

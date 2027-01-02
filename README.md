@@ -1674,7 +1674,8 @@ step earlier, before each tool call, from the same `areas.txt`:
   told apart from code that writes it. What an `osascript` has a shell do (`do shell script`)
   is also read as a command line, for what it reads. An attribute of a value that is only compared
   (`parts.scheme in ("http", "https")`), written into an f-string, used as a
-  subscript or handed by position to `print`, `str`, `repr`, `int`, `float`,
+  subscript, put in a sum with a number written there (`entry.flag_bits & 0x800`; what
+  `*` gives may be a list repeated, so it is followed on) or handed by position to `print`, `str`, `repr`, `int`, `float`,
   `len`, `bool` or `format` (where the code gives none of these names a value of
   its own, takes no `import *` and names no `globals`, `vars`, `locals`, `eval` or `exec`) goes no further, so it is not handed on. What is taken out of it, by
   a subscript, a loop's name or a method call on it, has to end the same way:
@@ -1785,7 +1786,8 @@ step earlier, before each tool call, from the same `areas.txt`:
   `GIT_SSL_CAINFO`, `GIT_SSL_CAPATH`, and every `*_PROXY` and `*_proxy`) given to a `git push`, `fetch`, `pull`, `ls-remote`,
   `clone`, `remote update`, `submodule update` or `submodule sync` (in front of it, in `env`, or set before it by `export`,
   `declare`, `printf -v`, `read` and the others above; one in front of another command, `PATH=x make; git push`, is that
-  command's; taking one away with `unset`, `env -u` or `env -i` passes; `GIT_SSH_COMMAND` and the `core.sshCommand` of
+  command's; one in front of a function of the line, or set before its call, is given to what the function runs; taking
+  one away with `unset`, `env -u` or `env -i` passes; `GIT_SSH_COMMAND` and the `core.sshCommand` of
   `git -c` or of the repository pass where a line of `routes.txt` (`<glob of hosts> <the whole ssh command>`, the
   machine's, or an area's own for the hosts its `destinations.txt` places inside it) spells that very command, as the shell
   cut it into words, for each host the call goes to, read as a push is read: the address of the remote, its `pushurl`,
@@ -1804,7 +1806,12 @@ step earlier, before each tool call, from the same `areas.txt`:
   from the repository, and pass) (any other key, a read and taking a key away pass), a file put in the place of one of them
   by `cp`, `mv`, `ln`, `install`, `rsync`, `ditto`, `dd of=` or `tee`, whatever it holds (a copy taken from one passes),
   and so is one a redirect carries there from anywhere but the words and heredocs of the command (`cat file >`, a pipe
-  into `cat`, `sed … >`), and
+  into `cat`, `sed … >`),
+  code the command runs that writes one of them (`code_settings_change`): a setting of those keys spelled in any string of
+  the code, and for the operator's and the machine's files a text the code does not spell out (copied, moved or linked
+  from another file, read from one, taken in from an argument, the environment or standard input, or a `replace` of what
+  the file held by texts that name no key); a harmless setting spelled in the code passes, and so does the home of a
+  `HOME` the line or the code moves, and
   any write of ssh's own config file in the operator's `.ssh` folder; and a line that writes one of git's settings
   files, whatever it writes and however (a redirect, a heredoc, `sed -i`, Python), or has `git config` set
   `include.path`, `includeIf.*.path`, `url.*.insteadOf` or `pushInsteadOf`, and then commits or pushes from a repository
@@ -1997,8 +2004,8 @@ step earlier, before each tool call, from the same `areas.txt`:
   credentials file, the platform's `secrets/`). The machine's and the operator's own sign-in is the
   operator's to change by hand: the machine's password, keychain, FileVault, disk passphrase, Touch ID
   and login window, Kerberos, ssh and gpg keys (`~/.ssh/`, `~/.gnupg/`, `authorized_keys`), the
-  operator's password manager (`op`, `~/.password-store/`), `~/Library/Keychains/` and
-  `/etc/kcpassword`. A service's login, token, key or secret (the rest above, and the platform's
+  operator's password manager (`op`, `~/.password-store/`), `~/Library/Keychains/`,
+  `/etc/kcpassword` and `gh auth setup-git`, which writes into the operator's own git settings. A service's login, token, key or secret (the rest above, and the platform's
   `secrets/`) is the guard's tab's. A command that only looks (`gh auth status`,
   `gh auth token`, `security find-generic-password`, `ssh-keygen -l`) passes. The command is read
   past what runs it (`sudo`, `env`, `xargs`), inside `bash -c`, `eval`, a command substitution
@@ -4043,7 +4050,8 @@ The refusal itself names none of these.
 
 A call that takes something out only by a commit or by `tabs` commands (`send`, `report`, `new`, the writing words of
 `deck`) waits for less, where its words tell every file it may carry: only the looks that may list one of those files,
-and none where it carries no file, as for a `tabs deck log` whose words are written on the line. A `tabs` line is told
+and none where it carries no file, as for a `tabs deck log` whose words are written on the line. A `WebSearch` or a
+`WebFetch` carries none either: all it sends is in the call, which the send check reads. A `tabs` line is told
 only where every command of it writes what its words tell: `tabs`, a program that only reads, `git add` and `git
 commit`, with a file written by a redirection only from `cat`, `echo`, `printf`, `head` or `tail` that no pipe feeds,
 and with a `cd` only where it surely moves the shell that runs what follows: the `cd`s lead the line as
@@ -4108,6 +4116,13 @@ list, or of what walks left, that is there and does not read is told as not all 
 over. Once it has run 5 s
 (`GUARD_LOOK_RUN_S`) with a sheet of another session waiting, it begins no other group of checks. With nothing carried,
 a sheet cut off twice is told to its session.
+
+**How long a look took.** A look of a worker that takes more than 2 s (`GUARD_LOOK_CLOCK_S`) leaves one line of
+JSON in `<marks folder>/behind/looks.jsonl`: the seconds of its walks, git calls, word scan, key scan, comparison
+with documents, telling and the look at the files left for the operator, how many files it found, judged and took
+over, how many were judged because their repository holds a commit at no remote, and the size and extension of the
+largest. No path, command, area or session is in it. A file of more than 1 MiB is set aside as `looks.jsonl.old`, in
+place of the one before. A look made in front of a call is not timed, and what a look tells does not change.
 
 What each changed file is held to:
 
@@ -4650,6 +4665,38 @@ include ~/tools/client/contracts/openings.txt
 
 `order.py --openings` prints every opening, one per line with its `>` or `>>`,
 for whatever else has to tell a relayed message apart.
+
+#### One operation of the phone held to an order
+
+A client may let an agent ask the operator's phone to do things, through one
+endpoint of the machine (`POST /device/ops`, the operation in the body's `op`)
+and a command for it (`cpc device <type> <operation>`). The guard names such a
+send after its operation, `local:<port>/device/ops/<op>`, so one operation can
+wait for the operator's order while the others go:
+
+```
+local:8765/device/ops/app.open       outside order
+local:8765/device/ops/shortcuts.run  outside order
+local:8765/device/ops/[?]            outside order
+```
+
+- `cpc device <type> <operation>` is a send to that name, at the port of
+  `CPC_URL` (set on the line or around it, 8765 without it). A listing, the
+  screen, a screenshot and the widget's boards are no send.
+- A request to `/device/ops` takes the name from the `op` the command line or
+  the code itself writes. One that is not written there (a variable, a file, a
+  pipe) is `?`.
+- A name is added only where a line says of it what it does not say of
+  `/device/ops` itself, or holds it to an order or blocks it. With no such line
+  every call is judged as before.
+- Where the client's app itself asks the person before it does the operation,
+  the line of that operation needs no order (`outside`): the call goes, and what
+  it carries is still read as what goes outside. Keep the order on `[?]`.
+- The order is matched as any other: a `cpc` command or a request whose body is
+  written in the command can be ordered; a body in a file cannot.
+
+Not seen: a request written to a raw socket, and a program that builds the path
+`/device/ops` from parts.
 
 #### A message written on the screen of a row
 

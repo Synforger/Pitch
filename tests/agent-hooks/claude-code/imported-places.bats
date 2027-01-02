@@ -56,8 +56,13 @@ EOF
 
 # places <folder> <code> — the places the look is given for a Python that stands in the folder and runs the code.
 places() {
+    looked "cd $1 && python3 -c '$2'"
+}
+
+# looked <command> — the places the look is given for the command.
+looked() {
     local event command
-    command="cd $1 && python3 -c '$2'"
+    command="$1"
     rm -rf "${AREA_GUARD_STATE}/area-writes/expected"
     event="$(jq -n --arg x "${command}" --arg c "${OUT}" \
         '{session_id: "s1", tool_name: "Bash", tool_input: {command: $x}, cwd: $c, tool_use_id: "toolu_1",
@@ -82,6 +87,25 @@ has_not() { ! grep -qxF "$1" <<< "${output}" || { echo "a place: $1 in: ${output
             has "${WRITTEN}/${name}" || return 1
         done
     done
+}
+
+@test "imported places: a script the command runs is given of the guard's modules what a Python call is" {
+    module "${CLONE}/mods"
+    # as the doctor does: the links to the script are followed in a loop, and its Python file is named under the folder
+    # the loop ends in, which no reading of imports ahead of the places tells
+    cat > "${CLONE}/mods/run.sh" <<'SH'
+src="${BASH_SOURCE[0]}"
+while [ -L "${src}" ]; do
+    src="$(readlink "${src}")"
+done
+HERE="$(cd -P "$(dirname "${src}")" && pwd)"
+python3 "${HERE}/use.py"
+SH
+    printf 'import noisy\n' > "${CLONE}/mods/use.py"
+    looked "cd ${CLONE}/mods && bash run.sh" || return 1
+    has_not /usr/table/of/programs || return 1
+    has_not /usr/after/the/host || return 1
+    has "${WRITTEN}/opened"
 }
 
 @test "imported places: a module of any other folder is read as before, one shaped as a worktree among them" {

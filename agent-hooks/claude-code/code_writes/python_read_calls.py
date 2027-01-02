@@ -13,8 +13,8 @@ from code_writes.python_tables import (
     WRAPPING_DECORATORS, _NAME_REACHERS, _PLAIN_METHOD_DECORATORS, _VALUE_BUILTINS, _local_writes, _opens,
     _receiver_writes)
 from code_writes.python_tree import (
-    _data_attribute, _given_in, _is_new, _joins_text, _member_names, _part_of_module_value, _plain_targets, _pure,
-    _self_name)
+    _data_attribute, _given_in, _is_new, _is_number, _joins_text, _member_names, _part_of_module_value, _plain_targets,
+    _pure, _self_name)
 
 
 class _ReadCalls:
@@ -104,11 +104,12 @@ class _ReadCalls:
     def _used_up(self, node: ast.AST) -> bool:
         """Whether the value of `node` goes no further than where it stands: it is compared, written into an f-string,
         used as a subscript or handed by position to a builtin that only makes text or a number of it, or joined into a
-        text written out (`", ".join(…)`), alone or as the element of a comprehension. What is taken out
-        of it (by a subscript, a loop's name, an attribute or a method call on it) is followed to where that goes, and
-        has to end the same way: handed to a call, given a name, returned or put into a list, it may be a method that is
-        called later. The loop names a value of the answer yes was followed through are kept (_used_up_names), as
-        many loops of one file give the same name."""
+        text written out (`", ".join(…)`), alone or as the element of a comprehension, or it stands in a sum with a
+        number written there (`entry.flag_bits & 0x800`), where a function or a method is an error. What is taken out
+        of it (by a subscript, a loop's name, an attribute or a method call on it), and what a `*` gives (a list may be
+        repeated by it), is followed to where that goes, and has to end the same way: handed to a call, given a name,
+        returned or put into a list, it may be a method that is called later. The loop names a value of the answer yes
+        was followed through are kept (_used_up_names), as many loops of one file give the same name."""
         pending = [node]
         walked_names: set[str] = set()      # the loop names whose reads were taken up
         while pending:
@@ -120,7 +121,11 @@ class _ReadCalls:
                         or isinstance(above, ast.Call) and part in above.args \
                         and (self._makes_a_value(above.func) or _joins_text(above.func)):
                     break
-                if isinstance(above, ast.Subscript) \
+                by_number = isinstance(above, ast.BinOp) \
+                    and _is_number(above.right if part is above.left else above.left)
+                if by_number and not isinstance(above.op, ast.Mult):
+                    break
+                if by_number or isinstance(above, ast.Subscript) \
                         or isinstance(above, (ast.GeneratorExp, ast.ListComp)) and part is above.elt \
                         and isinstance(joined := self._parents[id(above)], ast.Call) and _joins_text(joined.func):
                     part = above

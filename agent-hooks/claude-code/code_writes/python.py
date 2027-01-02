@@ -62,6 +62,7 @@ from calls import run_values
 from calls.languages import language_of
 from collections.abc import Callable, Iterator
 from syntax_trees import own_tree, parsed, walked, walked_of
+from code_writes.python_matched import blanked, without_matched_globs  # noqa: F401 -- given out here
 from code_writes.python_argv import (  # noqa: F401
     _ARGUMENT_ACTIONS, _ARGUMENT_KEYWORDS, _ARGV_READS, _Arguments, _PARSER_KEYWORDS, _REACHES_UNSEEN_ATTRIBUTES,
     _REACHES_UNSEEN_MODULES, _Walked, _WordsRefused, _refuse_words)
@@ -803,15 +804,7 @@ class _Reader(_Values, _ReadCalls, _Targets, _Commands):
 
     def without_printed_text(self) -> str:
         texts = [arg for node in self._calls if self._prints(node) for arg in node.args if _plain_text(arg)]
-        source = self._code.encode("utf-8", "surrogatepass")
-        starts = [0]        # where each line starts, in bytes, as the tree counts its columns
-        for line in source.splitlines(keepends=True):
-            starts.append(starts[-1] + len(line))
-        for text in sorted(texts, key=lambda node: (node.lineno, node.col_offset), reverse=True):
-            start = starts[text.lineno - 1] + text.col_offset
-            end = starts[text.end_lineno - 1] + text.end_col_offset
-            source = source[:start] + b'""' + source[end:]
-        return source.decode("utf-8", "surrogatepass")
+        return blanked(self._code, texts)
 
     def _runs_reading_list(self, call: ast.Call, *, known_writes_only: bool) -> bool:
         """Whether `call` runs a command handed as a list that only reads (only_reads). Where only the calls known

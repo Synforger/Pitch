@@ -49,6 +49,9 @@ OWN_PROGRAMS = frozenset({
     "security", "fdesetup", "sysadminctl", "diskutil", "dscl", "pwpolicy", "chpass", "bioutil", "defaults",
     "ssh-keygen", "ssh-add", "gpg", "gpg2", "op",
 })
+#: The commands of a service's tool that write a sign-in into the operator's own global settings, which is the
+#: operator's by hand like the same key given to `git config --global`.
+OWN_COMMANDS = {"gh": ("auth", "setup-git")}
 #: How many subcommand words of a service tool are read: options and their values come later.
 SUBCOMMAND_WORDS = 4
 
@@ -98,6 +101,8 @@ def is_own(words: list[str]) -> bool:
     sign-in: a password, a login window, a keychain, FileVault, Touch ID, a key of the operator's.
     `words` start at the program, past what runs it."""
     program = os.path.basename(words[0]).lower() if words else ""
+    if program in OWN_COMMANDS:
+        return tuple(_subcommands(program, words[1:])[:2]) == OWN_COMMANDS[program]
     return program in OWN_PROGRAMS or program in _flagged(always=True)
 
 

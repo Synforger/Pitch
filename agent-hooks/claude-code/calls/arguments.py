@@ -423,8 +423,8 @@ def held_lines(held: HeldValues, before: Sequence[str], call: Sequence[str]) -> 
     variable stands for the program (`c="git commit -n"; $c`), or hands a shell its `-c` line. `before` is what
     stands ahead of the program. They are read beside the line as typed, never in its place."""
     programs = held.lines_of(call[0])
-    hands_a_line = SHELL.fullmatch(os.path.basename(call[0])) and "-c" in call[1:] \
-        and any(held.lines_of(word) for word in call[1:])
+    hands_a_line = SHELL.fullmatch(os.path.basename(call[0])) \
+        and code_options.stands(os.path.basename(call[0]), call[1:]) and any(held.lines_of(word) for word in call[1:])
     if not programs and not hands_a_line:
         return []
     return [" ".join(map(_typed, [*before, *program, *arguments]))

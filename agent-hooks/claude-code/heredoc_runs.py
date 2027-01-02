@@ -177,7 +177,7 @@ def runs_handed(node: line_shape.Node, word: str) -> bool:
     name = node.name
     if name in ("eval", "source", "."):
         return True
-    return name in shells() and ("-c" in program or word.startswith("<("))
+    return name in shells() and (code_options.stands(name, program[1:]) or word.startswith("<("))
 
 
 @functools.lru_cache(maxsize=None)

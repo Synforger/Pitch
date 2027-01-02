@@ -460,7 +460,12 @@ json.dump(d, open(p, 'w'))"
     done
     write_to "${H}/.config/gh/hosts.yml"
     passed
-    for c in "passwd" "security add-generic-password -s svc -a me -w x" "ssh-keygen -t ed25519 -f ~/.ssh/id_new"; do
+    for c in "gh auth status" "gh auth token" "gh auth switch"; do
+        bash_call "${c}"
+        passed || { echo "refused for the guard's tab: ${c}"; echo "${output}"; return 1; }
+    done
+    for c in "passwd" "security add-generic-password -s svc -a me -w x" "ssh-keygen -t ed25519 -f ~/.ssh/id_new" \
+             "gh auth setup-git" "gh auth setup-git --hostname github.com" "bash -lc 'gh auth setup-git'"; do
         bash_call "${c}"
         own_signin || { echo "not the operator's own: ${c}"; echo "${output}"; return 1; }
     done
