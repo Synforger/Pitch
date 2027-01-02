@@ -10874,10 +10874,12 @@ def skip_variable(command: str, outside: tuple[str, ...], given: tuple[str, ...]
     stands sets nothing, and a command that only names the variable (`printf -v GUARD_X`, `export GUARD_X`)
     sets it as one that writes its value (skip_variables). `given` is what the command that runs this one as
     code sets (`GUARD_X=1 python3 push.py`), which the code's own commands get in their environment. A git
-    config of the command's own (new_repositories.CONFIG_VARIABLES) passes where nothing of its git reaches past
-    the repositories it makes in new folders: `outside`, what does (send_places), is empty."""
+    config of the command's own (new_repositories.CONFIG_VARIABLES), and another place for the guards' settings
+    (skip_variables.PLACES: a test's own platform), pass where nothing of its git reaches past the repositories it
+    makes in new folders: `outside`, what does (send_places), is empty."""
     names = [*given, *variables_set(command)]
-    if other := next((name for name in names if name not in new_repositories.CONFIG_VARIABLES), None):
+    if other := next((name for name in names if name not in new_repositories.CONFIG_VARIABLES
+                      and not skip_variables.is_place(name)), None):
         return f"sends with {other} set"
     if names and outside:
         return (f"sends with {names[0]} set; that passes only where every git of the command stays in a repository "
