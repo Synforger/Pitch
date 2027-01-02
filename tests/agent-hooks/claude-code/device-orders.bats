@@ -234,6 +234,34 @@ once() {
     all_stopped app.open "cpc device app open --url https://example.com"
 }
 
+# --- a client whose app asks the person itself ------------------------------------------------
+
+# asked_on_the_phone — the two operations are outside with no order, and one that cannot be read keeps its order.
+asked_on_the_phone() {
+    printf 'local:8765/device/ops/%s\n' 'app.open outside' 'shortcuts.run outside' '[?] outside order' \
+        > "${GUARD_CONFIG_DIR}/destinations.txt"
+    printf '* outside\n' >> "${GUARD_CONFIG_DIR}/destinations.txt"
+}
+
+@test "device orders: a line with no order lets the operation go, and one that cannot be read waits for its order" {
+    asked_on_the_phone
+    all_pass \
+        "cpc device app open --url https://example.com" \
+        "cpc device shortcuts run --name Morning --input 'good day'" \
+        "curl -d '${OPEN}' ${DOOR}" \
+        "$(python 'import urllib.request' "urllib.request.urlopen('${DOOR}', data=b'${RUN}')")"
+    all_stopped '?' "cpc device app \"\$OP\"" "curl -d \"\$BODY\" ${DOOR}"
+}
+
+@test "device orders: ... and what such an operation carries is read as what goes outside" {
+    asked_on_the_phone
+    printf 'company ~/org\n' > "${GUARD_CONFIG_DIR}/areas.txt"
+    bash_call "cpc device app open --url https://example.com/?q=${SENTINEL}"
+    denied "word list"
+    bash_call "cpc device shortcuts run --name Morning --input '${SENTINEL}'"
+    denied "word list"
+}
+
 # --- a machine with no such line ------------------------------------------------------------
 
 @test "device orders: with no line for an operation, every way of asking passes as before" {
