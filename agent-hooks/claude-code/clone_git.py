@@ -110,6 +110,11 @@ CONFIG_READS = frozenset({"--get", "--get-all", "--get-regexp", "--get-urlmatch"
 CONFIG_READ_VERBS = frozenset({"get", "list"})
 CONFIG_WRITE_VERBS = frozenset({"set", "unset", "rename-section", "remove-section", "edit"})
 CONFIG_ELSEWHERE = frozenset({"--global", "--system"})
+#: The options of `git clone` that take a value (`git clone -h`): what follows one is no operand.
+CLONE_VALUED = frozenset({"-b", "--branch", "-o", "--origin", "-j", "--jobs", "-u", "--upload-pack", "-c", "--config",
+                          "--depth", "--shallow-since", "--shallow-exclude", "--revision", "--ref-format", "--filter",
+                          "--server-option", "--bundle-uri", "--template", "--reference", "--reference-if-able",
+                          "--separate-git-dir"})
 #: The options of `git archive` that take a value.
 ARCHIVE_VALUED = frozenset({"--format", "--prefix", "-o", "--output", "--remote", "--exec", "--add-file",
                             "--add-virtual-file", "--mtime"})
@@ -187,6 +192,14 @@ def clone_git_change(sub: str, rest: tuple[str, ...], *, worktree: bool = False,
     if sub in ("update-ref", "symbolic-ref"):
         return named_ref_change(sub, rest, deployed)
     return UNKNOWN_CHANGE
+
+
+def clone_folders(rest: tuple[str, ...]) -> list[str]:
+    """The folders a `git clone` of these words names to write: each operand after its source, and what
+    `--separate-git-dir` is given, written short too."""
+    apart = [word.partition("=")[2] or following for word, following in zip(rest, (*rest[1:], ""))
+             if len(name := word.partition("=")[0]) > len("--se") and "--separate-git-dir".startswith(name)]
+    return [*git_words(rest, CLONE_VALUED)[1][1:], *filter(None, apart)]
 
 
 def gives_strategy_option(rest: tuple[str, ...]) -> bool:

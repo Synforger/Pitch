@@ -409,6 +409,24 @@ SCRIPT
     done
 }
 
+@test "guard clone: a clone that names a folder in the clone is refused wherever it runs" {
+    local u="${H}/pub/guard.git" c where
+    for where in "${H}" "${WT}" "${G}"; do
+        for c in "git clone ${u} ${G}/x" "git -C ${OTHER} clone ${u} ${G}/x" "git clone --depth 1 ${u} ${G}/agent-hooks/x" \
+                 "git clone --separate-git-dir ${G}/x ${u} ${H}/repos/new" "git clone --separate-git ${G}/x ${u} ${H}/repos/new" \
+                 "git clone --separate-git-dir=${G}/x ${u} ${H}/repos/new" "git clone --template ${H}/tpl ${u} ${G}/x"; do
+            bash_in "${where}" "${c}"
+            refused_as_clone || { echo "not refused as the clone's from ${where}: ${c}: ${output}"; return 1; }
+        done
+    done
+    # a worktree of the clone is written from elsewhere as any folder is, and a folder the line does not spell passes
+    for c in "git clone ${u} ${WT}/x" "git clone ${u} ${H}/repos/new" 'git clone '"${u}"' "$NOWHERE"' "git clone ${u}" \
+             "git clone --reference ${G} ${u} ${H}/repos/new" "git clone ${G} ${H}/repos/new"; do
+        bash_in "${H}" "${c}"
+        passed || { echo "refused: ${c}: ${output}"; return 1; }
+    done
+}
+
 @test "guard clone: what a real git showed moves develop or makes origin/develop resolve elsewhere is refused" {
     git -C "${OTHER}" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m x
     git -C "${OTHER}" remote add guard "${G}"
