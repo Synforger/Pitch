@@ -157,3 +157,14 @@ judged() {
         "${world}; git clone -q ${REPO} \$W/r; ${commit}; git -C \$W/r push origin HEAD" \
         "${world}; unset W; git -C \"\$W\" commit -q --allow-empty -m x"
 }
+
+@test "place variables: a name the line holds in another variable moves the place all the same" {
+    judged denied \
+        'n=AGENT_PLATFORM_ROOT; export $n=/tmp/x; git commit -q -m a' \
+        'n=ANON_TRUTH_PATH; export $n=/tmp/x; git commit -q -m a' \
+        'n="AGENT_PLATFORM_ROOT"; export "${n}"=/tmp/x; git push origin main' \
+        'n=AGENT_PLATFORM_ROOT; unset $n; git commit -q -m a'
+    judged passed \
+        'n=FOO; export $n=/tmp/x; git commit -q -m a' \
+        'n=AGENT_PLATFORM_ROOT; echo "$n"; git commit -q -m a'
+}

@@ -10849,11 +10849,18 @@ def skip_texts(command: str) -> list[str]:
 HIDDEN_SEND = "a send that a text the line hands on makes"
 
 
+#: A variable of the line given the name of a moved place (`n=AGENT_PLATFORM_ROOT; export $n=…`).
+PLACE_HELD = tab_variables.held_as(skip_variables.PLACES)
+
+
 def variables_set(command: str) -> list[str]:
     """The names of the guards' variables the words of a command set (skip_texts, skip_variables.set_in), in the
     order they stand: what a sentence only spells sets nothing."""
-    return [name for text in skip_texts(command) for name in skip_variables.set_in(text)] \
-        if skip_variables.spells_one(command) else []
+    line = re.sub(r"[\\'\"]", "", command)       # as the shell takes the quotes out
+    named = functools.partial(tab_variables.with_names, line=line, held=PLACE_HELD)
+    if not (skip_variables.spells_one(command) or PLACE_HELD.search(line) and skip_variables.spells_one(named(line))):
+        return []
+    return [name for text in skip_texts(command) for name in skip_variables.set_in(named(text))]
 
 
 #: What a refusal adds when the variables it is about stand only in the text of a file the line writes.
