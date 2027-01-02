@@ -336,7 +336,10 @@ answer() { bash_call "$1"; if [[ "${output}" == *'"deny"'* ]]; then echo deny; e
 @test "script places: the bare name of an empty array still reads as nothing" {
     script ahead.sh 'p=()' "cp x.txt \"\${p}${KEPT}\""
     script bare.sh 'p=()' "cp x.txt \"\$p${KEPT}\""
-    refused_all "bash ahead.sh" "bash bare.sh"
+    script looped.sh 'p=()' "for f in \"\${p}${KEPT}\"; do cp x.txt \"\$f\"; done"
+    script printed.sh 'p=()' "printf -v a %s \"\$p${KEPT}\"" 'cp x.txt "$a"'
+    script taken.sh 'p=()' "read -r a <<< \"\$p${KEPT}\"" 'cp x.txt "$a"'
+    refused_all "bash ahead.sh" "bash bare.sh" "bash looped.sh" "bash printed.sh" "bash taken.sh"
 }
 
 @test "script functions: a writing call many times in a row leaves the bodies for the calls behind it" {

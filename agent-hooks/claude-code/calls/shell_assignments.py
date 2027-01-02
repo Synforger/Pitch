@@ -866,7 +866,7 @@ class HeldValues:
 
     def _used(self, found: re.Match, written: dict[str, str]) -> str:
         name, place = found[1] or found[3], found[2]
-        if name in self.arrays:
+        if name in self.arrays and not (place is None and name in written):    # a bare name that holds a value is that
             elements = self.arrays[name]
             if place in ("@", "*"):
                 return " ".join(elements)
