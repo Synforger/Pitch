@@ -1674,7 +1674,8 @@ step earlier, before each tool call, from the same `areas.txt`:
   told apart from code that writes it. What an `osascript` has a shell do (`do shell script`)
   is also read as a command line, for what it reads. An attribute of a value that is only compared
   (`parts.scheme in ("http", "https")`), written into an f-string, used as a
-  subscript or handed by position to `print`, `str`, `repr`, `int`, `float`,
+  subscript, put in a sum with a number written there (`entry.flag_bits & 0x800`; what
+  `*` gives may be a list repeated, so it is followed on) or handed by position to `print`, `str`, `repr`, `int`, `float`,
   `len`, `bool` or `format` (where the code gives none of these names a value of
   its own, takes no `import *` and names no `globals`, `vars`, `locals`, `eval` or `exec`) goes no further, so it is not handed on. What is taken out of it, by
   a subscript, a loop's name or a method call on it, has to end the same way:

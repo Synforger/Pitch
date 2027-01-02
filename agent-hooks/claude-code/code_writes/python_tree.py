@@ -458,6 +458,12 @@ def _given_once(nodes: list[ast.AST], bindings: dict[str, int]) -> dict[str, ast
             given[targets[0].id] = node.value
     return given
 
+
+def _is_number(node: ast.AST) -> bool:
+    """Whether `node` is a number written out (`8`, `0.5`), no truth value."""
+    return isinstance(node, ast.Constant) and type(node.value) in (int, float)
+
+
 def _plain_targets(target: ast.AST) -> set[str] | None:
     """The names a loop's target binds, or None when it also puts a value elsewhere (`for self.x in ...`)."""
     if isinstance(target, ast.Name):
