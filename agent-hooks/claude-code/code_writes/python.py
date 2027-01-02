@@ -332,6 +332,13 @@ def takes_away_where_unknown(code: str) -> bool:
 def with_arguments(code: str, words: list[str], *, looking: bool = False, ungiven: str = "") -> str:
     """`code` with `sys.argv[n]` (and a slice of it) written out as the word of `words` it stands for, or
     `code` as it is when it does not parse. `looking` and `ungiven` are _Arguments'."""
+    return _with_arguments(code, tuple(words), looking, ungiven)
+
+
+@functools.lru_cache(maxsize=None)
+def _with_arguments(code: str, given: tuple[str, ...], looking: bool, ungiven: str) -> str:
+    """with_arguments, read once for the same words."""
+    words = list(given)
     try:
         return ast.unparse(_Arguments(words, looking=looking, ungiven=ungiven).visit(own_tree(code)))
     except (SyntaxError, ValueError, RecursionError):

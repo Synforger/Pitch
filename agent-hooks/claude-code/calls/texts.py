@@ -18,7 +18,7 @@ from pathlib import Path
 import code_options
 from calls import languages, line_writes
 from calls.line import Line
-from path_forms import holds
+from path_forms import holds, real_path
 
 #: The largest file read: a script larger than this is not one an agent wrote for a call.
 MAX_BYTES = 512 * 1024
@@ -36,8 +36,8 @@ COPY_DEPTH = 4
 def _keys(name: str, here: str) -> list[str]:
     """What the command line may have written the file `name` under: its real path, and what stands for a name the
     shell fills in (line_writes.spelled)."""
-    stands = line_writes.spelled(name, os.path.realpath(here), {"HOME": str(Path.home())})
-    return [os.path.realpath(resolved(name, here)), *([stands] if stands else [])]
+    stands = line_writes.spelled(name, real_path(here), {"HOME": str(Path.home())})
+    return [real_path(str(resolved(name, here))), *([stands] if stands else [])]
 
 
 def line_holds(name: str, here: str, line: Line | None) -> bool:

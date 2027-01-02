@@ -386,11 +386,13 @@ def _read_here(code: str, commands: Sequence[_TopCommand], name: str) -> bool:
     """Whether the shell of the script fills in every read of `name`: each stands in a word of its commands that holds
     no `'` and no `\\`, or in a comment. Another shell, handed the text (`bash -c '…$H'`, a heredoc), has the name
     empty unless it was handed on."""
+    reads = [found.start() for found in re.finditer(rf"\$(?:\{{[#!]?)?{name}(?!\w)", code)]
+    if not reads:
+        return True
     filled = [found.span() for found in COMMENT_LINE.finditer(code)]
     filled += [(begin, end) for command in commands for _, written, begin, end in command.words
                if "'" not in written and "\\" not in written]
-    return all(any(begin <= read.start() < end for begin, end in filled)
-               for read in re.finditer(rf"\$(?:\{{[#!]?)?{name}(?!\w)", code))
+    return all(any(begin <= read < end for begin, end in filled) for read in reads)
 
 
 def _set_once(code: str, commands: Sequence[_TopCommand]) -> frozenset[str]:
