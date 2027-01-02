@@ -1722,6 +1722,10 @@ step earlier, before each tool call, from the same `areas.txt`:
   remote a line places (`repo:<owner>/<name> outside`) is compared at that
   remote once `guard.scope corpus` lets the hook run. To have every commit
   compared as well, keep the repository out of `_exempt`.
+- On every machine, areas or not, a `Bash` command that runs the client's `tabs` under another value of
+  `PWA_SID`, `PWA_PARENT_SID` or `AGENT_CHILD` than the session has, or with one taken away, is refused: by these
+  `tabs` knows which tab calls, so the call would act as another tab. Reading them, giving them the values the session
+  has, and changing them for a command that runs no `tabs` (a test run) pass.
 - On every machine, areas or not, a `Bash` command that switches the guards off
   or around is refused: `--no-verify`, `git commit -n`, the skip variables (set by a command, in front of a program,
   in `env` or `export`, in the code of a shell, or made without writing its value: `printf -v`, `read`, `mapfile`, `for`,
@@ -1740,7 +1744,10 @@ step earlier, before each tool call, from the same `areas.txt`:
   `$(shell command -v git)`); not
   spelled in a sentence a command only carries: a commit message, a pull request's text, an `echo`; where the
   variable stands only in the text of a file that `cat` or `tee` writes on the line, this refusal, and the one of a git
-  that changes the guard's clone, say to write the file in one call and run git in another),
+  that changes the guard's clone, say to write the file in one call and run git in another). The variables that move
+  where the guards read their settings and word lists (`AGENT_PLATFORM_ROOT`, `ANON_TRUTH_PATH`) are skips of a send
+  too, where the line gives one another place than the one the hook reads, or takes it away (`unset`, `env -u`); a
+  value that says the place read now passes, and so does a line that sends nothing,
   `git -c core.hooksPath=…`, a variable that swaps the git or the program it connects with
   (`PATH`, `GIT_SSH_COMMAND`, `GIT_SSH`, `GIT_SSH_VARIANT`, `GIT_EXEC_PATH`, `GIT_PROXY_COMMAND`, `GIT_SSL_NO_VERIFY`,
   `GIT_SSL_CAINFO`, `GIT_SSL_CAPATH`, and every `*_PROXY` and `*_proxy`) given to a `git push`, `fetch`, `pull`, `ls-remote`,
