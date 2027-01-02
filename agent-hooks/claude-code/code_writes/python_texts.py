@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import ast
 import posixpath
+import re
 import textwrap
 from collections.abc import Callable, Iterable
 from typing import NamedTuple
@@ -30,6 +31,8 @@ NAMING = frozenset({"open", "Path", "PurePath", "expanduser", "read_text"})
 PATHS = frozenset({"Path", "PurePath", "pathlib.Path", "pathlib.PurePath"})
 #: What stands in a string for a value the code fills in as it runs, as a shell's variable does.
 FILLED = "${_}"
+#: Where a line of shell or Python code ends: not at a newline a backslash takes into the line.
+LINE_END = re.compile(r"(?<!\\)\n")
 
 
 class Puts(NamedTuple):
@@ -61,13 +64,28 @@ def puts(code: str, words: tuple[str, ...], read: Callable[[str], str | None]) -
 
 
 def to_read(puts: Puts, names: list[str], held: str | None, as_python: bool) -> list[str]:
-    """What the code puts into a file, as texts read beside what the file holds (`held`): the whole text, for each
-    of the `names` the code writes it by, where that is put together and reads; else each string that may go in and
-    reads by itself. Nothing given here stops the rest of the file from being read."""
+    """What the code puts into a file, as texts read beside what the file holds (`held`): where its text is put
+    together, for each of the `names` the code writes it by, the lines it comes to hold that it does not hold now (the
+    whole text read beside the file takes twice as long to judge); else each string that may go in. Each reads by
+    itself, so nothing given here stops the rest of the file from being read."""
     whole = [puts.texts[name] for name in names]
-    if whole and all(text is not None and _reads(text, as_python) for text in whole):
-        return [text for text in whole if text != held]
-    return list(_reading(puts.added, as_python))
+    if not whole or any(text is None for text in whole):
+        return list(_reading(puts.added, as_python))
+    there = set() if held is None else set(LINE_END.split(held))
+    return list(_reading((run for text in whole for run in _runs_not_in(text, there)), as_python))
+
+
+def _runs_not_in(text: str, there: set[str]) -> Iterable[str]:
+    """The lines of `text` that are not `there`, those that follow one another together. A blank line ends none."""
+    run: list[str] = []
+    for line in LINE_END.split(text):
+        if line not in there or run and not line.strip():
+            run.append(line)
+        elif run:
+            yield "\n".join(run)
+            run = []
+    if run:
+        yield "\n".join(run)
 
 
 def _reading(strings: Iterable[str], as_python: bool) -> Iterable[str]:
