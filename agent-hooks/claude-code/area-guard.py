@@ -1071,11 +1071,21 @@ class AreasBroken(Exception):
             f"is still judged as a change of the guard's settings, so it can be mended")
 
 
+class AreasGone(AreasBroken):
+    """The areas.txt that declared this machine's boundaries is not there."""
+
+    hint = (f"{AREAS} is gone, and it declared boundaries on this machine, so where the boundaries are is not known; "
+            f"an Edit or a Write of it is still judged as a change of the guard's settings, so it can be written "
+            f"again (an empty file when no boundary is meant)")
+
+
 def load_areas() -> list[tuple[str, Path]]:
     """(name, real path), longest path first so the innermost area wins. Empty with no areas.txt and no
-    tier's boundary.txt; AreasBroken for one that cannot be read, which refuses every call that changes
-    anything (fail_closed.py)."""
+    tier's boundary.txt; AreasBroken for one that cannot be read, or for an areas.txt that declared a boundary
+    and is gone, which refuses every call that changes anything (fail_closed.py)."""
     there = AREAS.exists() or AREAS.is_symlink()
+    if not there and corpus_module().areas_file_gone(AREAS):
+        raise AreasGone
     if not there and guard_places.agents_folder() is None:
         return []
     try:

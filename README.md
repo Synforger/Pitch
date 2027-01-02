@@ -34,7 +34,7 @@ purpose, and a gap is counted against it (see *Scan guarantee*).
 | commit (message) | `commit-msg` | commit subject/body scanned for words; secret keys in it refused in every repository |
 | push | `pre-push` | outgoing commit range deep-scanned (blobs, messages, authors), and the text of an annotated tag as a commit's message is; secret keys in the added lines and in those messages; every author, committer and tagger must be an allowed identity, or a GitHub bot account |
 | secret keys, every way out | `scanners/secrets/secret-scan.py` | a key in what is committed, pushed, sent, handed on or written to another session stops it, wherever it goes (*Secret keys*) |
-| push (refs) | `pre-push` | branch/tag names scanned; direct pushes to main/develop refused (initial branch-creating push exempt; `GUARD_ALLOW_PROTECTED_PUSH=1` overrides once) |
+| push (refs) | `pre-push` | branch/tag names scanned, the local one and the one the remote takes; direct pushes to main/develop and their deletion refused (initial branch-creating push exempt; `GUARD_ALLOW_PROTECTED_PUSH=1` overrides once) |
 | PR | `scripts/pr-create.sh` | PR title/body scanned before `gh pr create` |
 | any `gh` send | `gh-shim/gh-guard.sh` (PATH shim) | argument vector, body/notes/template files, release assets and stdin payloads scanned before the CLI runs; read-only subcommands pass through |
 | AI agent tool call | `agent-hooks/claude-code/area-guard.py` (Claude Code PreToolUse hook) | a session that names the folder it works in reads only inside the areas that hold it; a session that read inside a private area cannot write a repository outside it, nor commit, push or send through `gh` there; no session can switch the guards off or around, start a Claude Code session of its own, or write Claude Code's settings |
@@ -1078,7 +1078,9 @@ cache are not touched.
 `corpus-scan.py --refresh` walks everything now and says only how many
 documents could not be read; `--status` shows what is loaded and names what
 could not be read; `--summary` (what `doctor.sh` runs) shows the same in
-counts. A machine with no `areas.txt` prints `NOT CHECKED` and passes.
+counts. A machine with no `areas.txt` prints `NOT CHECKED` and passes. One whose
+`areas.txt` declared a boundary and is gone is refused instead: write the file again,
+empty when no boundary is meant.
 
 Every line printed without being asked — a clean scan, a rebuild, `--summary`,
 `doctor.sh` and so bootstrap — counts areas and documents and names none: it
@@ -2460,7 +2462,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   or a `Write` of one of those files is still judged, as any change of the
   guard's settings is (the operator's grant, or the guard's tab; a
   `boundary.txt` that does not read takes the grant for `areas.txt`), so it can
-  be mended. A machine with no `areas.txt` and no `boundary.txt` has no areas.
+  be mended. A machine with no `areas.txt` and no `boundary.txt` has no areas,
+  unless its `areas.txt` declared a boundary and is gone: that refuses as a file
+  that cannot be read does, until it is written again.
 - **The operator's switch** is one file: while `$GUARD_CONFIG_DIR/agent-off`
   exists, the entry guard passes every call. Installing or updating the guard
   leaves it alone, so a guard switched off stays off until the file is
@@ -2911,7 +2915,7 @@ there what the tab may not, and the log would carry the text home. Two guards ho
   The command is read as every other: behind `env`, `nice` and the like, in a shell's `-c` string, in `eval`, in
   a command line handed to `ssh`, in a script or in code that runs it, and with `--agent-dir <folder>` before the
   subcommand. The refusal says what stopped and that a new tab opened in a folder outside every boundary can run
-  it. A machine with no `areas.txt` has no boundary, so nothing is refused there.
+  it. A machine that never had an `areas.txt` has no boundary, so nothing is refused there.
   A program may run it under a name the command line does not show (the repository template's `heavy_run.py
   --where`), so the client asks this guard as well, before it calls its backend. `peers.py --to remote-run
   --covers <the conversation's id>` ends with 0 only when the conversation has read inside no boundary, and

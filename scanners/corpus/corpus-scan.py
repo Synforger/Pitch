@@ -386,6 +386,12 @@ GITHUB_NAME = later_pattern(r"[\w.-]+")
 #: The `<owner>/<name>` an endpoint of `gh api` names: `repos/<owner>/<name>...`, or a team's permission on a
 #: repository (`orgs/<org>/teams/<team>/repos/<owner>/<name>`, `teams/<id>/repos/<owner>/<name>`).
 GH_API_REPO = later_pattern(r"^/?(?:(?:orgs/[\w.-]+/teams/[\w.-]+|teams/\d+)/)?repos/([\w.-]+)/([\w.-]+)")
+#: The address of a repository, or of an issue or pull request of it, written as an argument of gh.
+GH_ADDRESS = later_pattern(r"^(?:https?://)?(?:www\.)?github\.com/([\w.-]+)/([\w.-]+?)(?:\.git)?(?:[/?#].*)?$", re.I)
+#: The options of gh whose value is no destination (a text that is sent, or a branch): an address there names none.
+GH_VALUE_OPTIONS = frozenset({"-b", "--body", "-F", "--body-file", "-t", "--title", "-c", "--comment", "-n", "--notes",
+                              "-d", "--description", "-h", "--homepage", "--subject", "-f", "--field", "--raw-field",
+                              "--default-branch"})
 COMMENT_MARKS = later_pattern(r"^\s*(?:#+|//+|/\*+|\*+|--|;+|%+|<!--|'''|\"\"\")\s*|\s*(?:\*/|-->)\s*$")
 
 
@@ -486,6 +492,35 @@ def read_lines(path: Path) -> list[str]:
         return []
     return [line.strip() for line in path.read_text(encoding="utf-8").splitlines()
             if line.strip() and not line.lstrip().startswith("#")]
+
+
+#: What a scan and the entry guard say of an areas.txt that is not there any more (areas_file_gone).
+GONE = "{} is gone, and it declared boundaries on this machine: write it again (an empty file when no boundary is meant)"
+
+
+def declared_record() -> Path:
+    """Where the path of each areas.txt that declared a boundary on this machine is kept."""
+    return CACHE / "areas-declared.txt"
+
+
+def areas_file_gone(path: Path | None = None) -> bool:
+    """Whether areas.txt declared a boundary here and is not there now, its boundaries gone without a word. A
+    machine that never declared one has no areas.txt to miss, and an emptied file says none is meant."""
+    path = path or guard_places.setting("areas.txt")
+    return not path.is_file() and str(path) in read_lines(declared_record())
+
+
+def keep_declared() -> None:
+    """Keep that this machine's areas.txt declares a boundary, so that its loss is told (areas_file_gone)."""
+    path = guard_places.setting("areas.txt")
+    if str(path) in read_lines(declared_record()) or all(line.startswith("_") for line in read_lines(path)):
+        return
+    try:
+        CACHE.mkdir(parents=True, exist_ok=True)
+        with declared_record().open("a", encoding="utf-8") as record:
+            record.write(f"{path}\n")
+    except OSError as error:
+        say(f"could not keep that areas.txt declares a boundary, so its loss would not be told ({error})")
 
 
 # Settings an area keeps for itself (`areas/<area>/` beside the machine's own files), written by
@@ -3304,8 +3339,52 @@ def cloned_place(slugs: set[str], sender: Path, areas: dict[str, list[Path]], sa
     return sorted(places)[0]
 
 
+def gh_named(argv: list[str]) -> set[str]:
+    """owner/repo a gh call names as an argument of its own: the address of a repository, issue or pull request,
+    and for `repo` and `issue transfer` the bare owner/name too. gh sends there, whatever folder it runs in."""
+    words: list[str] = []
+    value = False
+    for arg in argv:
+        if value:
+            value = False
+        elif arg.startswith("-"):
+            value = arg in GH_VALUE_OPTIONS
+        else:
+            words.append(arg)
+    named = {f"{m.group(1)}/{m.group(2)}".lower() for word in words if (m := GH_ADDRESS.match(word))}
+    bare = words[2:] if words[:1] == ["repo"] and words[1:2] != ["create"] \
+        else words[3:] if words[:2] == ["issue", "transfer"] else []
+    return named | {slug for word in bare if (slug := github_repo(word))}
+
+
 def gh_destinations(argv: list[str], cwd: Path) -> set[str]:
-    """owner/repo a gh call sends to, the way gh picks it; empty when it cannot be told."""
+    """What the choice of a gh call's word list asks about (gh-shim): the repositories gh picks, and each one the
+    call names that is not the folder's and is not private, written as no clone is found by, so that the
+    operator's whole list judges what goes there."""
+    named = gh_named(argv)
+    elsewhere = named - remote_repos(cwd) if named else set()
+    return gh_chosen(argv, cwd) | {f"named:{slug}" for slug in elsewhere if visibility(slug) != "private"}
+
+
+def gh_place(argv: list[str], sender: Path, areas: dict[str, list[Path]]) -> Path | None:
+    """Where what a gh call sends is judged to go. A repository the call names is where gh sends, so it is asked
+    about beside the one gh picks from the options and the folder: where the two sit apart, every area is checked.
+    Naming a repository never takes an area out of what is checked."""
+    here = destination(gh_chosen(argv, sender), sender, areas)
+    named = gh_named(argv)
+    if here is None or not named:
+        return here
+    owners = set(OWNERS)
+    OWNERS.clear()
+    there = destination(named, sender, areas)
+    OWNERS.intersection_update(owners)
+    if there is None or holding(there, areas) != holding(here, areas):
+        return None
+    return here
+
+
+def gh_chosen(argv: list[str], cwd: Path) -> set[str]:
+    """owner/repo gh picks from `-R`, GH_REPO, the endpoint of `gh api` or the folder; empty when it cannot be told."""
     named = None
     for i, arg in enumerate(argv):
         if arg in ("-R", "--repo") and i + 1 < len(argv):
@@ -3349,13 +3428,14 @@ def added_lines(diff: str) -> list[tuple[str, str, str]]:
     """(group, where, line) for every line a diff adds (`git diff --cached --no-prefix`, what a
     commit adds): the group is `staged <path>` of the file it is added to, where is `<path>:<n>`.
     A hunk is read for as many lines as its header counts, so an added line that opens with
-    `++ ` is not taken for the next file's header."""
+    `++ ` is not taken for the next file's header. A line ends where git ends it, at a newline: each
+    piece a return or another line break makes inside it is compared as a line."""
     out: list[tuple[str, str, str]] = []
     path, old, new, at = "", 0, 0, 0
     for row in diff.split("\n"):
         if old > 0 or new > 0:
             if row.startswith("+"):
-                out.append((f"staged {path}", f"{path}:{at}", row[1:]))
+                out.extend((f"staged {path}", f"{path}:{at}", piece) for piece in row[1:].splitlines() or [""])
                 new, at = new - 1, at + 1
             elif row.startswith("-"):
                 old -= 1
@@ -3678,6 +3758,10 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError as error:
         say(f"REFUSED — {error} (fix {guard_places.setting('areas.txt')})")
         return 2
+    if areas_file_gone():
+        say(f"REFUSED — {GONE.format(guard_places.setting('areas.txt'))}")
+        return 2
+    keep_declared()
     if not areas:
         say(f"NOT CHECKED — no areas defined in {guard_places.setting('areas.txt')} on this machine")
         return 0
@@ -3728,8 +3812,7 @@ def main(argv: list[str] | None = None) -> int:
     names: list[str] = []
     if args.gh_argv:
         gh_args = [a for a in args.gh_argv.read_bytes().decode("utf-8", "replace").split("\0")]
-        here = destination(gh_destinations(gh_args[:-1] if gh_args[-1:] == [""] else gh_args, sender),
-                           sender, areas)
+        here = gh_place(gh_args[:-1] if gh_args[-1:] == [""] else gh_args, sender, areas)
     elif args.dest and (reading := github_reading(args.dest, sender))[1]:
         here = destination({reading[1]}, sender, areas)
     elif args.dest and not remote_address.is_folder_here(args.dest.strip()):
@@ -3817,7 +3900,7 @@ def main(argv: list[str] | None = None) -> int:
         lines = [(args.text.name, f"{args.text.name}:{n}", line) for n, line in enumerate(
             args.text.read_text(encoding="utf-8", errors="replace").splitlines(), start=1)]
     elif args.diff:
-        lines = added_lines(args.diff.read_text(encoding="utf-8", errors="replace"))
+        lines = added_lines(args.diff.read_bytes().decode("utf-8", errors="replace"))   # a return stays one
         if not lines:
             return 0
     else:
