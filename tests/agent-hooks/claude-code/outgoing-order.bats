@@ -1053,3 +1053,30 @@ curl_files() {
     run python3 "${GUARD_ROOT}/scanners/destinations/send-scan.py" --where WebSearch
     [ "${output}" = "outside" ]
 }
+
+# --- a draft tool is one that only drafts -------------------------------------------
+
+@test "order: a tool that sends what was drafted needs the order, though its name says draft" {
+    held
+    destinations '*mail* company order'
+    said "look at the drafts"
+    local tool
+    for tool in send_draft gmail_send_draft schedule_draft publish_draft post_draft reply_draft send_email_draft \
+            submit_drafts draft_and_send; do
+        ordered "mcp__mail__${tool}" '{"draft_id": "r123"}'
+        denied || { echo "passed with no order: ${tool}"; return 1; }
+        [[ "${output}" == *"order"* ]]
+    done
+}
+
+@test "order: a tool that only makes or reads a draft needs no order" {
+    held
+    destinations '*mail* company order'
+    said "write me a draft"
+    local tool
+    for tool in create_draft gmail_create_draft update_draft delete_draft list_drafts create_reply_draft \
+            create_forward_draft draft_email draft_reply save_draft slack_send_message_draft; do
+        ordered "mcp__mail__${tool}" '{"text": "a draft of my own"}'
+        passed || { echo "held: ${tool} :: ${output}"; return 1; }
+    done
+}
