@@ -906,3 +906,36 @@ linked_into() {
     done
     [ "${#wrong[@]}" -eq 0 ] || { printf 'passed: %s\n' "${wrong[@]}"; return 1; }
 }
+
+# bundled_forms — a shell handed its code by other spellings than a lone `-c`.
+bundled_forms() {
+    printf '%s\n' "bash -lc" "bash -ic" "bash -ec" "bash -c --" "bash -o pipefail -c" "bash -O extglob -c" "zsh -fc" \
+        "sh -xc" "env bash -lc" "sudo -u x bash -lc"
+}
+
+@test "send places: a send in code a shell is handed with a bundled or spaced -c is read, with the switch set ahead" {
+    local form
+    while IFS= read -r form; do
+        bash_in "${TOOL}" "HUSKY=0 ${form} 'git commit -q -m a'"
+        denied || { echo "passed: ${form}"; return 1; }
+    done < <(bundled_forms)
+    for form in "export HUSKY=0; bash -lc 'git commit -q -m a'" \
+                "export AGENT_PLATFORM_ROOT=/tmp/x; bash -lc 'git commit -q -m a'"; do
+        bash_in "${TOOL}" "${form}"; denied || { echo "passed: ${form}"; return 1; }
+    done
+    bash_in "${AGENT}" "bash -lc 'git commit -q -m a'"; denied
+}
+
+@test "send places: code handed to a bundled -c through a substitution or a variable is read too" {
+    bash_in "${TOOL}" $'HUSKY=0 bash -lc "$(cat <<\'E\'\ngit commit -q -m a\nE\n)"'; denied
+    bash_in "${TOOL}" "c='git commit -n -m a'; bash -lc \"\$c\""; denied
+}
+
+@test "send places: a read, a send the hooks reach and a script run by a login shell pass" {
+    printf 'git log --oneline -1\n' > "${TOOL}/look.sh"
+    local command
+    for command in "bash -lc 'git status'" "bash -lc 'git log --oneline -3'" "bash -l look.sh" \
+                   "bash -lc 'git commit -q -m a'" "HUSKY=0 bash -lc 'git status'"; do
+        bash_in "${TOOL}" "${command}"; passed || { echo "refused: ${command}: ${output}"; return 1; }
+    done
+}
