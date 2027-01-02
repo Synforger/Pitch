@@ -9981,8 +9981,14 @@ def guard_key_change(command: str, cwd: str) -> Refused | None:
     (writes_derived_scope)."""
     writes = []
     for line, stands_here in lines_handed_to_shells(command):
-        if (found := guard_key_writes(line)) and not (stands_here and writes_derived_scope(line, cwd)):
-            writes += found
+        # a key a loop hands its body (`for k in guard.scope; do git config "$k" exempt; done`) is judged in its round
+        rounds = line
+        if "for" in line and GUARD_KEYS.search(line):
+            import written_loops
+            rounds = written_loops.opened(line, every=True)
+        for each in dict.fromkeys((line, rounds)):
+            if (found := guard_key_writes(each)) and not (stands_here and writes_derived_scope(each, cwd)):
+                writes += found
     if not writes:
         return None
     if writes_only_trust(writes):
