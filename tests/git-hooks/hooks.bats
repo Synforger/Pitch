@@ -1191,7 +1191,8 @@ rewrite() {
 
 @test "force-push hook: a deletion of a default branch passes in a repository without order" {
     mk_repo synforger
-    run_pre_push "(delete) ${ZERO_SHA} refs/heads/main $(git rev-parse HEAD)"
+    # past the protected-branch rule, which refuses it in every repository
+    GUARD_ALLOW_PROTECTED_PUSH=1 run_pre_push "(delete) ${ZERO_SHA} refs/heads/main $(git rev-parse HEAD)"
     [ "$status" -eq 0 ]
 }
 
@@ -1206,4 +1207,53 @@ rewrite() {
     run_pre_push "refs/heads/trunk ${new} refs/heads/trunk ${old}"
     [ "$status" -eq 1 ]
     [[ "$output" == *"rewrites refs/heads/trunk"* ]]
+}
+
+@test "pre-push: a word of the list in the name the destination takes is refused, whatever the local name" {
+    mk_repo synforger
+    base="$(git rev-parse HEAD)"
+    echo "more" > more.txt && git add more.txt && commit_bypassing_hooks "feat: clean"
+    head="$(git rev-parse HEAD)"
+    local kind
+    for kind in heads tags; do
+        run_pre_push "refs/heads/feature/x ${head} refs/${kind}/${SENTINEL} ${ZERO_SHA}"
+        [ "$status" -eq 1 ] || { echo "${output}"; return 1; }
+        [[ "$output" == *"ref name"* ]]
+    done
+    run_pre_push "HEAD ${head} refs/heads/feature/x ${ZERO_SHA}" "refs/heads/feature/x ${head} refs/heads/${SENTINEL} ${ZERO_SHA}"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"ref name"* ]]
+}
+
+@test "pre-push: a push under another clean name passes" {
+    mk_repo synforger
+    base="$(git rev-parse HEAD)"
+    echo "more" > more.txt && git add more.txt && commit_bypassing_hooks "feat: clean"
+    head="$(git rev-parse HEAD)"
+    run_pre_push "refs/heads/feature/x ${head} refs/heads/feature/y ${ZERO_SHA}"
+    [ "$status" -eq 0 ] || { echo "${output}"; return 1; }
+}
+
+@test "pre-push: deleting main or develop is refused, alone and among other refs" {
+    mk_repo synforger
+    base="$(git rev-parse HEAD)"
+    local branch
+    for branch in main develop; do
+        run_pre_push "(delete) ${ZERO_SHA} refs/heads/${branch} ${base}"
+        [ "$status" -eq 1 ] || { echo "${branch}: ${output}"; return 1; }
+        [[ "$output" == *"deleting refs/heads/${branch} refused"* ]]
+    done
+    run_pre_push "(delete) ${ZERO_SHA} refs/heads/feature/x ${base}" "(delete) ${ZERO_SHA} refs/heads/main ${base}"
+    [ "$status" -eq 1 ] || { echo "${output}"; return 1; }
+    [[ "$output" == *"deleting refs/heads/main refused"* ]]
+}
+
+@test "pre-push: deleting a sent branch or tag passes, and so does main on a remote without pull requests" {
+    stub_ssh
+    mk_repo synforger
+    base="$(git rev-parse HEAD)"
+    run_pre_push "(delete) ${ZERO_SHA} refs/heads/feature/x ${base}" "(delete) ${ZERO_SHA} refs/tags/v1 ${base}"
+    [ "$status" -eq 0 ] || { echo "${output}"; return 1; }
+    run_pre_push_to "ssh://rail-host/~/pipeline" "(delete) ${ZERO_SHA} refs/heads/develop ${base}"
+    [ "$status" -eq 0 ] || { echo "${output}"; return 1; }
 }

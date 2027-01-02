@@ -511,3 +511,20 @@ changing_forms() {
         call "${tool}" file_path x; denied
     done
 }
+
+# scan_once — a run of the corpus scan, as a commit or a push makes: it keeps that areas.txt declared a boundary.
+scan_once() { python3 "${CLONE}/scanners/corpus/corpus-scan.py" --checked --dest-area company > /dev/null; }
+
+@test "fail-closed: an areas.txt that declared a boundary and is gone refuses changes until it is written again" {
+    scan_once
+    rm "${GUARD_CONFIG_DIR}/areas.txt"
+    writes_file; denied
+    [[ "${output}" == *"is gone"* ]]
+    runs_touch; denied
+    reads_file; passed
+    runs_ls; passed
+    printf '*\n' > "${GUARD_CONFIG_DIR}/agent-writes.txt"
+    call Write file_path "${GUARD_CONFIG_DIR}/areas.txt"; passed
+    : > "${GUARD_CONFIG_DIR}/areas.txt"
+    writes_file; passed
+}
