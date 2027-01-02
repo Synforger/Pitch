@@ -210,27 +210,27 @@ PY
     stops
 }
 
-@test "commit-checks: a replaced object is not answered for by the kept result of what it replaces" {
-    stage a.txt "nothing here"
-    passes
-    local clean dirty
-    clean="$(git rev-parse :a.txt)"
-    dirty="$(printf 'signed %s\n' "${SENTINEL}" | git hash-object -w --stdin)"
-    git replace "${clean}" "${dirty}"
-    stops
-    git replace -d "${clean}"
-    passes
-}
-
-@test "commit-checks: nothing is kept of content that is not what git's object id names" {
+@test "commit-checks: a word in staged content is found though git replace shows another content for it" {
     printf 'signed %s\n' "${SENTINEL}" > a.txt && git add a.txt
     local dirty clean
     dirty="$(git rev-parse :a.txt)"
     clean="$(printf 'nothing here\n' | git hash-object -w --stdin)"
     git replace "${dirty}" "${clean}"
-    passes
+    stops
     git replace -d "${dirty}"
     stops
+}
+
+@test "commit-checks: content read as it is staged is kept as clean, whatever git replace shows for it" {
+    stage a.txt "nothing here"
+    local clean dirty
+    clean="$(git rev-parse :a.txt)"
+    dirty="$(printf 'signed %s\n' "${SENTINEL}" | git hash-object -w --stdin)"
+    git replace "${clean}" "${dirty}"
+    passes
+    git replace -d "${clean}"
+    passes
+    read_times 1 1
 }
 
 @test "commit-checks: a private key split between two files is looked for however often one of them was read" {
@@ -501,18 +501,6 @@ PY
     PYTHONPATH="${BATS_TEST_TMPDIR}/site" passes
     PYTHONPATH="${BATS_TEST_TMPDIR}/site" message_passes "docs: a plain line"
     [ ! -e "${SCAN_LOG}.site" ] || { cat "${SCAN_LOG}.site"; return 1; }
-}
-
-@test "commit-checks: git is asked for replaced objects while the other checks run, ahead of the word scan" {
-    stage a.txt "a plain line"
-    printf '#!/bin/sh\necho "$*" >> "%s.git"\nexec "%s" "$@"\n' "${SCAN_LOG}" "$(command -v git)" \
-        > "${BATS_TEST_TMPDIR}/bin/git"
-    chmod +x "${BATS_TEST_TMPDIR}/bin/git"
-    passes
-    local asked added
-    asked="$(grep -n 'refs/replace/' "${SCAN_LOG}.git" | head -1 | cut -d: -f1)"
-    added="$(grep -n 'diff --cached --text' "${SCAN_LOG}.git" | head -1 | cut -d: -f1)"
-    [ "${asked}" -lt "${added}" ] || { cat "${SCAN_LOG}.git"; return 1; }
 }
 
 @test "commit-checks: the repository's kind and the allowed addresses are asked of git at once" {
