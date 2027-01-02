@@ -772,7 +772,7 @@ print(json.dumps(module.question_environment(), sort_keys=True))"
     # every check of a range is handed the answer, beside what the destination holds
     [ "$(grep -F -- '--range "${revspec}"' "${hook}" | grep -v 'fixer' | grep -cF 'GUARD_DEST_KIN="${kin_env}"')" -ge 2 ]
     # and the identity check reads it, so it asks no more
-    run grep -F 'GUARD_DEST_KIN="${kin_env}" python3 "${dest_tool}" addresses' "${hook}"
+    run grep -F 'GUARD_DEST_KIN="${kin_env}" python3 "${compiled}" "${dest_tool}" addresses' "${hook}"
     [ "$status" -eq 0 ]
 }
 
