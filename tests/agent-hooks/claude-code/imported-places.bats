@@ -22,7 +22,8 @@ setup() {
 }
 
 # module <folder> — writes into the folder a module that holds text shaped as paths and writes in the ways a module
-# does, and the module it hands some of that text to.
+# does, and the module it hands some of that text to. The text stands below `/usr`, which is there: a path with no
+# folder on its way but `/` is no place at all (after-places.bats).
 module() {
     mkdir -p "$1"
     printf 'def keep(found, text):\n    found.append(text)\n' > "$1/holder.py"
@@ -34,7 +35,7 @@ import zipfile
 import holder
 
 FOUND = []
-TABLE = ("/table/of/programs", "/after/the/host")
+TABLE = ("/usr/table/of/programs", "/usr/after/the/host")
 for each in TABLE:
     FOUND.append(each)
     holder.keep(FOUND, each)
@@ -75,8 +76,8 @@ has_not() { ! grep -qxF "$1" <<< "${output}" || { echo "a place: $1 in: ${output
     for tree in "${CLONE}" "${H}/tools/guard-work"; do
         module "${tree}/mods"
         places "${tree}/mods" 'import noisy' || return 1
-        has_not /table/of/programs || return 1
-        has_not /after/the/host || return 1
+        has_not /usr/table/of/programs || return 1
+        has_not /usr/after/the/host || return 1
         for name in opened copied handed library unpacked; do
             has "${WRITTEN}/${name}" || return 1
         done
@@ -86,28 +87,28 @@ has_not() { ! grep -qxF "$1" <<< "${output}" || { echo "a place: $1 in: ${output
 @test "imported places: a module of any other folder is read as before, one shaped as a worktree among them" {
     module "${H}/repos/other/mods"
     places "${H}/repos/other/mods" 'import noisy' || return 1
-    has /table/of/programs || return 1
+    has /usr/table/of/programs || return 1
     # a `.git` file that leads into the clone, of a folder git does not list as its worktree
     module "${H}/repos/shaped/mods"
     printf 'gitdir: %s\n' "${CLONE}/.git/worktrees/guard-work" > "${H}/repos/shaped/.git"
     places "${H}/repos/shaped/mods" 'import noisy' || return 1
-    has /table/of/programs || return 1
+    has /usr/table/of/programs || return 1
     has "${WRITTEN}/opened"
 }
 
 @test "imported places: a module that hands on a call that writes is read whole" {
     mkdir -p "${CLONE}/mods"
-    printf 'import shutil\nBY_NAME = {"c": shutil.copy}\nFOUND = []\nFOUND.append("/table/of/programs")\n' \
+    printf 'import shutil\nBY_NAME = {"c": shutil.copy}\nFOUND = []\nFOUND.append("/usr/table/of/programs")\n' \
         > "${CLONE}/mods/handing.py"
     places "${CLONE}/mods" 'import handing' || return 1
-    has /table/of/programs
+    has /usr/table/of/programs
 }
 
 @test "imported places: the code of the call itself in the guard's clone is read as before" {
     module "${CLONE}/mods"
-    places "${CLONE}/mods" 'import holder, noisy; holder.keep([], "/said/by/the/call")' || return 1
-    has /said/by/the/call || return 1
-    has_not /after/the/host
+    places "${CLONE}/mods" 'import holder, noisy; holder.keep([], "/usr/said/by/the/call")' || return 1
+    has /usr/said/by/the/call || return 1
+    has_not /usr/after/the/host
 }
 
 @test "imported places: what the call writes by its own code, on the line or from a file of the guard, is a place" {

@@ -3966,7 +3966,11 @@ command stands in and one it `cd`s to or names with `git -C`, and the session's 
 a name Python adds to a word the command hands it (`root + "/name"`, `root` taken from `sys.argv`) is looked at
 under that word; where the command does not tell the word (`"$(cat where)"`, an argument it does not hand), that
 is a destination not said. `/name` itself is looked at only where some folder on its way is there, since the rest of
-the command may write at it; else the look would walk `/` (`handed_joins.py`). In a
+the command may write at it; else the look would walk `/` (`handed_joins.py`). A string misread as a path (a
+regular expression in a script) gives no place where nothing on the way to it is there but `/`: this user cannot
+have made it, unless the command runs something as another one (`sudo`, `doas`, `su`), when it is kept; `/` itself
+is kept only where a word of the command, of its scripts or of a command line its code runs names it, or Python
+writes there. A user who writes `/` has every place kept. In a
 repository that is what git does not hold as it is: changed, new, or committed during the window and at no
 remote. So the look does not rest on the guard having read the command right. The one exception is a command each part
 of which is on the short list of what only reads (`read_only.py`: `ls`, `cat`, `grep`, `git status` and the like, with
