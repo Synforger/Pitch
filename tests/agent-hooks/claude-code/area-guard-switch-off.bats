@@ -1256,3 +1256,23 @@ ZSH_SPELLINGS=('$=d' '$^d' '$~d' '${=d}' '${^d}' '${~d}' '${(e)d}' '${d:A}' '$d:
         passed || { echo "refused: ${command}"; return 1; }
     done
 }
+
+@test "area-guard: the folder of transcripts is known in whatever case it, the config folder and the home are spelled" {
+    local upper_home c
+    upper_home="${H%/*}/$(basename "${H}" | tr '[:lower:]' '[:upper:]')"
+    mkdir -p "${H}/.claude/projects/p/memory"
+    for c in "rm -rf ${H}/.claude/PROJECTS" "mv ${H}/.claude/PROJECTS ${H}/elsewhere" "rm -rf ${H}/.CLAUDE/projects" \
+             "rm -rf ${H}/.claude/PROJECTS/p/MEMORY" "rm -rf ${upper_home}/.claude/projects" \
+             "echo x > ${upper_home}/.claude/projects/p/a.jsonl" "rm -rf ${upper_home}"; do
+        bash_in "${H}" "${c}"
+        denied || { echo "passed: ${c}"; return 1; }
+    done
+    # a project's memory is the project's own, spelled as Claude Code makes it, and the same words name nothing of
+    # the records outside a config folder
+    for c in "rm -rf ${H}/.claude/projects/p/memory" "rm -rf ${H}/.claude/PROJECTS/p/memory" \
+             "rm -rf ${H}/scratch/PROJECTS" "mv ${H}/scratch/PROJECTS ${H}/elsewhere" \
+             "echo x > ${upper_home}/scratch/a.jsonl"; do
+        bash_in "${H}" "${c}"
+        passed || { echo "refused: ${c}: ${output}"; return 1; }
+    done
+}

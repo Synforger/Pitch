@@ -194,7 +194,7 @@ import refusal_hints  # noqa: E402
 import remote_runs  # noqa: E402
 import line_links  # noqa: E402
 import relative_links  # noqa: E402
-from path_forms import holds, holds_as_written, holds_below, line_holds, remembering, resolved, told  # noqa: E402
+from path_forms import compared_names, holds, holds_as_written, holds_below, line_holds, remembering, resolved, told  # noqa: E402
 import boundary_keys  # noqa: E402
 import carried_text  # noqa: E402
 import container_commands  # noqa: E402
@@ -5369,7 +5369,7 @@ def kept(path: Path, transcript: str | None, marks: set[str] | None = None) -> t
     if transcript and same_file(path, real(transcript)):
         return "the session's transcript", TRANSCRIPT_WHY
     for home in {Path.home(), real(Path.home())}:
-        if home in path.parents and TRANSCRIPT.fullmatch(path.relative_to(home).as_posix()):
+        if holds_below(home, path) and TRANSCRIPT.fullmatch("/".join(path.parts[len(home.parts):])):
             return "a session's transcript", TRANSCRIPT_WHY
     if (table := guard_places.tab_bindings()) is not None and same_file(path, real(table)):
         return "the table of the tabs' conversations", TRANSCRIPT_WHY
@@ -5570,19 +5570,19 @@ def holds_transcripts(path: Path, reach: str) -> bool:
     if records.in_copies(path, homes) or (reach == ABOVE_HOME and records.holds_copies(path, homes)):
         return True
     for home in homes:
-        if path == home or path in home.parents:
+        if holds(path, home):
             if reach == ABOVE_HOME:
                 return True
             continue
-        if home not in path.parents:
+        if not holds_below(home, path):
             continue
-        parts = path.relative_to(home).parts
-        if not parts[0].startswith(".claude"):
+        parts, names = path.parts[len(home.parts):], compared_names(path)[len(home.parts):]
+        if not names[0].startswith(".claude"):
             continue
         if len(parts) == 1:
             if reach != RECORDS and not path_checks.is_file(path, untold=False):
                 return True
-        elif parts[1] == "projects" and parts[3:4] != ("memory",) \
+        elif names[1] == "projects" and parts[3:4] != ("memory",) \
                 and (len(parts) == 2 or not path_checks.is_file(path, untold=False)):
             return True
     return False
@@ -7641,8 +7641,7 @@ def public_ref_refusal(command: str, cwd: str) -> str | None:
     roots = functools.cache(lambda: tuple(map(real, corpus_module().public_roots(guard_places.setting("background.txt")))))
 
     def read_from(folder: Path) -> bool:
-        return any(root == folder or root in folder.parents for root in roots()) \
-            or bool(clone_of_worktree(folder, roots()))
+        return any(holds(root, folder) for root in roots()) or bool(clone_of_worktree(folder, roots()))
 
     def changed(folder: Path, sub: str, rest: tuple[str, ...], settings: tuple[str, ...]) -> str | None:
         if not read_from(folder):
@@ -7685,7 +7684,7 @@ def public_ref_file_refusal(args: dict, cwd: str) -> str | None:
     if (repo := holder_of_refs(target)) is None:
         return None
     roots = map(real, corpus_module().public_roots(guard_places.setting("background.txt")))
-    if not any(root == repo or root in repo.parents for root in roots):
+    if not any(holds(root, repo) for root in roots):
         return None
     return f"{target.name} in a repository the table of public text is read from"
 

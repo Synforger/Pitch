@@ -2113,3 +2113,18 @@ each_passed() {
             "git clone ${url} \"\$NOPE/x\""
     done
 }
+
+@test "guard clone: the folders the table of public text is read from are known in whatever case they are spelled" {
+    published
+    git init -q "${H}/third"
+    local c move="update-ref refs/remotes/origin/main HEAD"
+    for c in "git -C ${H}/SRC/tool ${move}" "git -C ${H}/TEXTS/notes ${move}" \
+             "echo x > ${H}/SRC/tool/.git/packed-refs"; do
+        bash_in "${H}" "${c}"
+        denied "table of public text" || { echo "passed: ${c}: ${output}"; return 1; }
+    done
+    agent Write file_path "${H}/SRC/tool/.git/packed-refs"; denied "table of public text"
+    agent Edit file_path "${H}/TEXTS/notes/.git/config"; denied "table of public text"
+    bash_in "${H}" "git -C ${H}/third ${move}"; passed
+    agent Write file_path "${H}/third/.git/packed-refs"; passed
+}
