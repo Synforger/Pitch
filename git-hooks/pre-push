@@ -230,8 +230,7 @@ refused_protected() {
 # the allowed identities and GitHub's bot accounts.
 outgoing_ids() {
     local ids
-    # Not through run_compiled.py: tests/git-hooks/hooks.bats holds this call as it is written here.
-    ids="$(GUARD_DEST_KIN="${kin_env}" python3 "${dest_tool}" addresses "${dest_known}" "${push_url:-${remote_name}}" "${revs[@]}")" || return 1
+    ids="$(GUARD_DEST_KIN="${kin_env}" python3 "${compiled}" "${dest_tool}" addresses "${dest_known}" "${push_url:-${remote_name}}" "${revs[@]}")" || return 1
     printf '%s\n' "${ids}" | grep -v '^$' \
         | grep -Fxvf <(printf '%s\n' "${allowed_emails}") \
         | grep -Ev "$(dispatcher::history_identity_exempt_re)" || true
