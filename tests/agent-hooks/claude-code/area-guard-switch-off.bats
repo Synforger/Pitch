@@ -1276,3 +1276,10 @@ ZSH_SPELLINGS=('$=d' '$^d' '$~d' '${=d}' '${^d}' '${~d}' '${(e)d}' '${d:A}' '$d:
         passed || { echo "refused: ${c}: ${output}"; return 1; }
     done
 }
+
+@test "area-guard: the history of what was typed is kept in whatever case the home folder is spelled" {
+    local upper_home="${H%/*}/$(basename "${H}" | tr '[:lower:]' '[:upper:]')"
+    bash_in "${H}" "echo x > ${upper_home}/.claude/history.jsonl"; denied
+    write_to "${upper_home}/.Claude/history.jsonl"; denied
+    bash_in "${H}" "echo x > ${upper_home}/scratch/history.jsonl"; passed
+}

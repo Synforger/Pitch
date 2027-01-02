@@ -423,7 +423,7 @@ def _no_call_wrote(path: Path, stat: os.stat_result) -> bool:
     # asked of every file a walk meets, and most lie in no config folder, where what Claude Code keeps is
     if f"/{conversation_records.CONFIG_OPENING}" in str(path).lower():
         homes = _homes(str(Path.home()))
-        if conversation_records.is_own_record(path, homes) or conversation_records.is_input_history(path, homes) \
+        if conversation_records.is_own_record(path, homes) or conversation_records.is_input_history(path, homes, as_written=True) \
                 or conversation_records.is_session_key(path, homes) \
                 or conversation_records.is_limits_signature(path, homes):
             return True

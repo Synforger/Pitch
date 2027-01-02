@@ -20,6 +20,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
 import guard_places  # noqa: E402
 from later import later_pattern  # noqa: E402
+from path_forms import holds_below  # noqa: E402
 
 #: What follows a session's id in the name of its record: the record itself, and the two names Claude Code
 #: puts one aside under.
@@ -137,10 +138,12 @@ def is_own_record(path: Path, homes: Iterable[Path]) -> bool:
         home in path.parents and RECORD.fullmatch(path.relative_to(home).as_posix()) for home in homes)
 
 
-def is_input_history(path: Path, homes: Iterable[Path]) -> bool:
+def is_input_history(path: Path, homes: Iterable[Path], *, as_written: bool = False) -> bool:
     """Whether `path` is the history Claude Code keeps of what was typed to it: the entry guard lets no call write
-    there either."""
-    return any(home in path.parents and INPUT_HISTORY.fullmatch(path.relative_to(home).as_posix()) for home in homes)
+    there either. The home is compared in whatever case it is spelled, `as_written` letter for letter: for a yes
+    that does not refuse."""
+    return any((home in path.parents if as_written else holds_below(home, path))
+               and INPUT_HISTORY.fullmatch("/".join(path.parts[len(home.parts):])) for home in homes)
 
 
 def is_session_key(path: Path, homes: Iterable[Path]) -> bool:
