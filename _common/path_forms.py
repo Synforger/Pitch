@@ -36,6 +36,13 @@ NAMES_KEPT = 4096
 DATA_VOLUME = "/System/Volumes/Data"
 
 
+@functools.lru_cache(maxsize=None)
+def base_name(path: str) -> str:
+    """`os.path.basename`, kept: the readers of a command line ask it of the same few words tens of thousands of
+    times in one judgement."""
+    return os.path.basename(path)
+
+
 #: How deep a path may lie to be asked for by its folder.
 MOST_FOLDERS = 60
 #: Where each path from the root was found to lead, while `remembering`; None outside it.

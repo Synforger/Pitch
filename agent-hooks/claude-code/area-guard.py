@@ -195,7 +195,7 @@ import refusal_hints  # noqa: E402
 import remote_runs  # noqa: E402
 import line_links  # noqa: E402
 import relative_links  # noqa: E402
-from path_forms import compared_names, holds, holds_as_written, holds_below, line_holds, remembering, resolved, told  # noqa: E402
+from path_forms import base_name, compared_names, holds, holds_as_written, holds_below, line_holds, remembering, resolved, told  # noqa: E402
 import boundary_keys  # noqa: E402
 import carried_text  # noqa: E402
 import container_commands  # noqa: E402
@@ -1835,7 +1835,7 @@ def _words_read(words: tuple[str, ...]) -> tuple[tuple[str, ...], tuple[str, ...
     program, lines, nested = program_of(list(words))
     at = next((i for i in range(len(words) + 1) if list(words[i:]) == list(program[:len(words) - i])), len(words))
     rest = words[at:]
-    if rest and os.path.basename(rest[0]) in MOVING and in_substitution_of(list(words[:at])):
+    if rest and base_name(rest[0]) in MOVING and in_substitution_of(list(words[:at])):
         rest = ()
     return rest, (*lines, *fed_code.files_handed(rest, lines)), tuple(tuple(inner) for inner in nested)
 
@@ -4031,8 +4031,10 @@ def asks_flag(flag: str) -> None:
 
 
 @functools.lru_cache(maxsize=None)
-def _names_kept(command: str, cwd: str, depth: int, *_told: object) -> list[tuple[dict[str, bool], set[str], tuple]]:
-    """What named_with_folders read of one line so far: (the flags, those it asked for, the names) of each reading."""
+def _names_kept(command: str, cwd: str, depth: int,
+                *_told: object) -> list[tuple[dict[str, bool], set[str], tuple, Reached]]:
+    """What _names_and_reached read of one line so far: (the flags, those it asked for, the names, what it reaches)
+    of each reading."""
     return []
 
 
@@ -4099,23 +4101,37 @@ def named_with_folders(command: str, cwd: str, depth: int = 0, *, deployed_code:
 
     A call of the hook reads each command line from each folder once for the flags that line asks for (asks_flag), and
     names each path once: most scripts come to nothing a flag decides, and every judgement sets its own."""
+    return _names_and_reached(command, cwd, depth, deployed_code=deployed_code, distribution_code=distribution_code,
+                              fresh_temporary=fresh_temporary, printed_paths=printed_paths, outer=outer,
+                              operands=operands, put=put, certain=certain, led_by=led_by, of_file=of_file,
+                              inherited=inherited, after_look=after_look, again=again)[0]
+
+
+def _names_and_reached(command: str, cwd: str, depth: int, *, deployed_code: bool, distribution_code: bool,
+                       fresh_temporary: bool, printed_paths: bool, outer: tuple[str, ...] = (), operands: bool = True,
+                       put: bool = False, certain: bool = False, led_by: tuple[tuple[str, str], ...] = (),
+                       of_file: bool = False, inherited: Input = ((), ()), after_look: bool = False,
+                       again: bool = False,
+                       ) -> tuple[tuple[tuple[Path, ...], tuple[Path, ...], tuple[FolderOrder, ...]], Reached]:
+    """(what named_with_folders gives, what the command reaches beside it), of one pass over the line."""
     flags = {"deployed_code": deployed_code, "distribution_code": distribution_code,
              "fresh_temporary": fresh_temporary, "printed_paths": printed_paths, "after_look": after_look}
     kept = _names_kept(command, cwd, depth, outer, operands, put, certain, led_by, of_file, inherited, again)
-    for stood, asked, names in kept:
+    for stood, asked, names, reached in kept:
         if all(stood[flag] == flags[flag] for flag in asked):
             break
     else:
         _flags_asked.append(asked := set())
         try:
-            names = _names_read(command, cwd, depth, **flags, reached=None, outer=outer, operands=operands, put=put,
+            reached = Reached([], [], [])
+            names = _names_read(command, cwd, depth, **flags, reached=reached, outer=outer, operands=operands, put=put,
                                 certain=certain, led_by=led_by, of_file=of_file, inherited=inherited, again=again)
         finally:
             _flags_asked.pop()
-        kept.append((flags, asked, names))
+        kept.append((flags, asked, names, reached))
     for flag in asked:
         asks_flag(flag)
-    return names
+    return names, reached
 
 
 @functools.lru_cache(maxsize=None)
@@ -4128,9 +4144,9 @@ def named_with_links(command: str, cwd: str, depth: int = 0, *, deployed_code: b
     `Path.symlink_to`, `hardlink_to`), a symbolic link's relative name read from the folder the link is made in, as
     the system leads it, a hard link's from the folder the command stands in; and the settings files it writes or
     removes by a name that goes back by a `..` from a word the line does not spell (below_unspelled)."""
-    reached = Reached([], [], [])
-    names = _names_read(command, cwd, depth, deployed_code=deployed_code, distribution_code=distribution_code,
-                        fresh_temporary=fresh_temporary, printed_paths=printed_paths, reached=reached)
+    names, reached = _names_and_reached(
+        command, cwd, depth, deployed_code=deployed_code, distribution_code=distribution_code,
+        fresh_temporary=fresh_temporary, printed_paths=printed_paths)
     return names, distinct(reached.links), distinct(reached.unplaced)
 
 
@@ -4190,7 +4206,7 @@ def text_of(name: str, folder: str) -> str | None:
 def unspell_sourced(held: HeldValues, words: Sequence[str], folder: str) -> None:
     """After a `.` or `source` of `words`: a name the file sets may hold what the line does not spell, so it holds
     its own spelling beside the value held before, and a reader sees both. A file that cannot be read may set any."""
-    if len(words) < 2 or os.path.basename(words[0]) not in (".", "source"):
+    if len(words) < 2 or base_name(words[0]) not in (".", "source"):
         return
     text = text_of(words[1], folder)
     names = None if text is None else names_set(text)
@@ -4270,9 +4286,8 @@ def removals_unread(program: str, code: str) -> bool:
 def may_take_away(command: str, cwd: str) -> list[Path]:
     """The paths named by code a command runs whose removals are not read (removals_unread): each may be taken
     away, whatever the lists of named say of it."""
-    reached = Reached([], [], [])
-    _names_read(command, cwd, 0, deployed_code=True, distribution_code=True, fresh_temporary=False,
-                printed_paths=True, reached=reached)
+    reached = _names_and_reached(command, cwd, 0, deployed_code=True, distribution_code=True, fresh_temporary=False,
+                                 printed_paths=True)[1]
     return list(distinct(reached.may_take))
 
 
@@ -4283,13 +4298,13 @@ def run_through(line: str, written: str, fed: tuple[tuple[str, str], ...], whole
 
 
 def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, distribution_code: bool,
-                fresh_temporary: bool, printed_paths: bool, reached: Reached | None,
+                fresh_temporary: bool, printed_paths: bool, reached: Reached,
                 outer: tuple[str, ...] = (), operands: bool = True, put: bool = False,
                 certain: bool = False, led_by: tuple[tuple[str, str], ...] = (), of_file: bool = False,
                 inherited: Input = ((), ()), after_look: bool = False, again: bool = False,
                 ) -> tuple[tuple[Path, ...], tuple[Path, ...], tuple[FolderOrder, ...]]:
-    """What named_with_folders gives, and with `reached` also what the command reaches that those paths do not say,
-    put into it (named_with_links). Not cached: the two callers are."""
+    """What named_with_folders gives; what the command reaches that those paths do not say (named_with_links) is put
+    into `reached`. Not kept: _names_and_reached keeps both."""
     # what the second reading writes out that the first leaves as written: a value a substitution spells, the words
     # `set` gives, a slice of an array
     spelled = command if certain else shell_assignments.spelled_out(command)
@@ -4298,7 +4313,7 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
     if "mktemp" in command:
         asks_flag("fresh_temporary")
     fresh_temporary = fresh_temporary and not re.search(r"\bTMPDIR\b", command)
-    follow = reached is not None and reached.unread is not None
+    follow = reached.unread is not None
     if fresh_temporary:
         # An unquoted `T=$(mktemp -d)` splits at its spaces: quoted, it stays one assignment (as send_places reads it).
         written_line = UNQUOTED_MKTEMP.sub(r'\1"\2"', written_line)
@@ -4392,16 +4407,17 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
         if (code, base, in_file, given_input) in lines_read:
             return (), (), ()
         lines_read.add((code, base, in_file, given_input))
-        if reached is None:
-            return named_with_folders(code, base, depth + 1, deployed_code=deployed_code,
-                                      distribution_code=distribution_code, fresh_temporary=fresh_temporary,
-                                      printed_paths=printed_paths, outer=(*outer, command), operands=operands,
-                                      put=put, certain=certain, led_by=links.made(), of_file=in_file,
-                                      inherited=given_input, after_look=after_look, again=again)
-        return _names_read(code, base, depth + 1, deployed_code=deployed_code, distribution_code=distribution_code,
-                           fresh_temporary=fresh_temporary, printed_paths=printed_paths, reached=reached,
-                           outer=(*outer, command), operands=operands, put=put, certain=certain, led_by=links.made(),
-                           of_file=in_file, inherited=given_input, after_look=after_look, again=again)
+        told = {"deployed_code": deployed_code, "distribution_code": distribution_code,
+                "fresh_temporary": fresh_temporary, "printed_paths": printed_paths, "outer": (*outer, command),
+                "operands": operands, "put": put, "certain": certain, "led_by": links.made(), "of_file": in_file,
+                "inherited": given_input, "after_look": after_look, "again": again}
+        if follow:      # what it leaves unread is told of this call alone, and is not kept
+            return _names_read(code, base, depth + 1, reached=reached, **told)
+        names, inner = _names_and_reached(code, base, depth + 1, **told)
+        reached.links.extend(inner.links)
+        reached.unplaced.extend(inner.unplaced)
+        reached.may_take.extend(inner.may_take)
+        return names
 
     def run(tool: str, code: str, base: str, *, from_file: bool = False, look_in: str | None = None,
             file: str | None = None, on_disk: bool = False, own_read: frozenset[str] | None = None) -> None:
@@ -4449,8 +4465,8 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
             if is_python:       # what is made of a file a call imports is kept as the file's readings are
                 text_reads.derived(parts, of=code)
                 text_reads.derived(known, of=code)
-            unread = reached is not None and removals_unread(tool, code)
-            makes_links = reached is not None and line_links.code_makes_links(tool, code)
+            unread = removals_unread(tool, code)
+            makes_links = line_links.code_makes_links(tool, code)
             for path in code_paths(parts, base, relative=not from_file, known_writes=known,
                                    printed_paths=printed_paths or not is_python):
                 written.append((path, base))
@@ -4486,7 +4502,7 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                     if holds_transcripts(real(from_folder(path, base)), ABOVE_HOME):
                         removed.append((path, base))
                         folder_orders.append((path, base, ABOVE_HOME))
-            if reached is not None and is_python and (made := code_writes.python.linked_code(code)):
+            if is_python and (made := code_writes.python.linked_code(code)):
                 link_names.extend((path, base) for path in code_paths(
                     made, base, relative=not from_file, known_writes=made if from_file else "", printed_paths=printed_paths))
             lines_run(tool, code, base, file)
@@ -4616,9 +4632,8 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                 standing.here = os.path.join(standing.here, UNTOLD_FOLDER)     # leaves the names after it out
             return True
         for here in standing.of_call(leading, line):
-            if reached is not None:
-                link_names.extend(link_made(tool, [line_links.PWD.sub(lambda _: here, a) for a in args], here))
-                link_names.extend((path, here) for path in line_links.carried(tool, args, here))
+            link_names.extend(link_made(tool, [line_links.PWD.sub(lambda _: here, a) for a in args], here))
+            link_names.extend((path, here) for path in line_links.carried(tool, args, here))
             made_links.extend(links_of(tool, args, here, links.is_folder))
             if tool == "mkdir":
                 for name in _operands(args, set()):
@@ -4843,10 +4858,9 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
         written = [(name, stood) for name, stood in written if not no_put.begins_as_it_runs(name)]
     ordered = [FolderOrder(real(m), Path(os.path.normpath(m)), reach, distinct(arriving.get((name, stood, reach), [])))
                for name, stood, reach in distinct(folder_orders) for m in matched(name, stood)]
-    if reached is not None:
-        reached.links.extend(spelled(link_names))
-        reached.may_take.extend(spelled(unread_names))
-        reached.unplaced.extend(name for name, _ in distinct([*written, *removed]) if below_unspelled(name))
+    reached.links.extend(spelled(link_names))
+    reached.may_take.extend(spelled(unread_names))
+    reached.unplaced.extend(name for name, _ in distinct([*written, *removed]) if below_unspelled(name))
     if follow:
         # a file whose mode changes is no written content, but its folder must be told all the same
         changed = [(name, stood) for name, stood, reach in folder_orders if reach in MODE_NAMED]
@@ -5052,7 +5066,7 @@ def _ran_scripts(command: str, cwd: str, depth: int, fed_only: bool, every_form:
             for here in places:
                 found += ran_scripts_with_arguments(code, here, depth + 1, fed_only=fed_only, every_form=every_form,
                                                     led_by=links.made(), own_only=own_only)
-        if rest and not standing.move(os.path.basename(rest[0]), rest[1:]):
+        if rest and not standing.move(base_name(rest[0]), rest[1:]):
             fed = tuple(fed_files(steps, index, standing.here))
             made: list[tuple[str, str]] = []
             # a command line the line holds in a variable is a shell's line too, judged as one
@@ -5060,7 +5074,7 @@ def _ran_scripts(command: str, cwd: str, depth: int, fed_only: bool, every_form:
                 found += [(calls.Source("sh", code, (), None, True), here) for here in places]
             handed_on = calls.arguments.handed_calls(held, index, words[:len(words) - len(rest)], rest)
             for typed in [each for made_call in handed_on for each in matched_calls(made_call, rest, places)]:
-                tool = os.path.basename(typed[0])
+                tool = base_name(typed[0])
                 for call, here in [(each, here) for here in places for each in links.calls(typed, here)]:
                     made += links_of(tool, call[1:], here, links.is_folder)
                     reading = calls.read(Call(tuple(call), here, fed))
@@ -6485,8 +6499,15 @@ def taken_past_looking(word: str, folder: str) -> list[Path]:
     return read_under(pattern, real(code_walks.fixed_front(spelled), folder)) if overflows(pattern) else []
 
 
-def recursive_reads(command: str, cwd: str, depth: int = 0, *,
-                    listings: bool = False) -> list[tuple[Path, list[str]]]:
+class Walk(NamedTuple):
+    """A folder a command walks, and the folder names its walk leaves out."""
+
+    folder: Path
+    left_out: list[str]
+    names_only: bool = False    # the command writes out every name under it and opens none
+
+
+def recursive_reads(command: str, cwd: str, *, listings: bool = False) -> list[tuple[Path, list[str]]]:
     """The folders a Bash command reads every file under, each with the folder names its walk
     leaves out: what a recursive grep, rg, a `find` that runs a command on what it finds (or pipes it
     to a program that reads what is named so), or a recursive copy is given, and the command's folder
@@ -6501,25 +6522,28 @@ def recursive_reads(command: str, cwd: str, depth: int = 0, *,
 
     What runs inside a word or a `<( ... )` is read a second time, as commands of their own
     (with_inner_first), and a folder the line makes from another one is read as that one too (made_walks)."""
-    return list(_recursive_reads_once(command, cwd, depth, listings,
-                                      calls.current(), cdpath.judged_line(), os.environ.get(cdpath.OFF)))
+    return [(walk.folder, walk.left_out) for walk in _walks(command, cwd) if listings or not walk.names_only]
+
+
+def _walks(command: str, cwd: str, depth: int = 0) -> tuple[Walk, ...]:
+    """The folders a command walks (recursive_reads), those it only lists among them."""
+    return _walks_once(command, cwd, depth, calls.current(), cdpath.judged_line(), os.environ.get(cdpath.OFF))
 
 
 @functools.lru_cache(maxsize=None)
-def _recursive_reads_once(command: str, cwd: str, depth: int, listings: bool,
-                          *_told: object) -> tuple[tuple[Path, list[str]], ...]:
-    """recursive_reads, read once a call of the hook for each command line: a shell's `-c` string and a script
+def _walks_once(command: str, cwd: str, depth: int, *_told: object) -> tuple[Walk, ...]:
+    """_walks, read once a call of the hook for each command line: a shell's `-c` string and a script
     are reached by several ways at every level. `_told` is what the answer reads beside its own arguments:
     the judged line, whose writes are read with the scripts it runs (calls.current), and what CDPATH is told."""
     written = spell_home(command)
     line, _ = split_heredocs(written)
     line = compared_listings.followed(line, nowhere=NOWHERE, passes_names=passes_names)
-    found = _line_walked(line, written, cwd, depth, listings)
+    found = _line_walked(line, written, cwd, depth)
     # Read once more with what runs inside words written ahead. Where that stands there already, the line is
     # read once more all the same if beside itself alone it may give other than the reading above.
     opened = with_inner_first(line)
     if opened != line or (not _reads_as_itself(line, written) and holds_inner(line)):
-        found += _line_walked(opened, opened, cwd, depth, listings)
+        found += _line_walked(opened, opened, cwd, depth)
     return tuple(found)
 
 
@@ -6535,12 +6559,12 @@ def _reads_as_itself(line: str, written: str) -> bool:
 CONDITIONAL = frozenset({"&&", "||"})
 
 
-def _line_walked(line: str, written: str, cwd: str, depth: int, listings: bool) -> list[tuple[Path, list[str]]]:
+def _line_walked(line: str, written: str, cwd: str, depth: int) -> list[Walk]:
     """recursive_reads of one reading of a command line. A `cd` that runs only as the command before it came
     out may not have run once its list is over: what follows is read from the folder before the list too."""
     # a `for` over words written out is read once a word, so that a `cd` to the word goes where it says
     steps = opened_loops.opened(read_steps(line, written=written))
-    found: list[tuple[Path, list[str]]] = []
+    found: list[Walk] = []
     standing = Standing(cwd, line=line)
     made = made_walks.made_by(line, cwd)
     held = HeldValues(steps, written)
@@ -6549,16 +6573,16 @@ def _line_walked(line: str, written: str, cwd: str, depth: int, listings: bool) 
     for index, (words, _, _, ended_by) in enumerate(steps):
         held.begin(index)
         here = standing.here
-        made = made_walks.with_links(made, program_words(words)[0], here)
-        found += _walked(words, steps, index, standing, depth, line, listings, made)
+        program = program_words(words)[0]
+        made = made_walks.with_links(made, program, here)
+        found += _walked(words, steps, index, standing, depth, line, made)
         for shown in held.variants(words):     # once more with the values the line holds written out
-            rest = program_words(shown)[0]
-            if shown != words and rest and os.path.basename(rest[0]) not in MOVES:
+            if shown != words and (rest := program_words(shown)[0]) and base_name(rest[0]) not in MOVES:
                 filled = [*steps[:index], (shown, *steps[index][1:]), *steps[index + 1:]]
-                found += _walked(shown, filled, index, standing, depth, line, listings, made)
+                found += _walked(shown, filled, index, standing, depth, line, made)
         held.read(index)
-        if rest := program_words(words)[0]:
-            held.called(index, rest[0])
+        if program:
+            held.called(index, program[0])
         held.end(index)
         conditional = conditional or (ended in CONDITIONAL and standing.here != here)
         ended = ended_by
@@ -6575,7 +6599,7 @@ def _line_walked(line: str, written: str, cwd: str, depth: int, listings: bool) 
     for start, folder in apart:
         standing = Standing(folder, line=line)
         for index in range(start, len(steps)):
-            found += _walked(steps[index][0], steps, index, standing, depth, line, listings, made)
+            found += _walked(steps[index][0], steps, index, standing, depth, line, made)
             if steps[index][3] == "(":
                 standing.open()
             elif steps[index][3] == ")":
@@ -6584,15 +6608,15 @@ def _line_walked(line: str, written: str, cwd: str, depth: int, listings: bool) 
 
 
 def _walked(words: list[str], steps: list, index: int, standing: Standing, depth: int,
-            line: str, listings: bool, made: dict[str, list[str]]) -> list[tuple[Path, list[str]]]:
+            line: str, made: dict[str, list[str]]) -> list[Walk]:
     """The folders one command of a command line (`line`) reads every file under (see recursive_reads),
     and those of the command lines it hands on (`eval`, `trap`, `env -S`, `watch`). What `find -exec`
     runs is read with the find."""
     rest, lines, _ = program_words(words)
     places = standing.of_call(words)
     handed = [read for code in (lines if depth < NESTED else []) for place in places
-              for read in recursive_reads(code, place, depth + 1, listings=listings)]
-    return handed + _program_walked(rest, steps, index, standing, depth, line, listings, made)
+              for read in _walks(code, place, depth + 1)]
+    return handed + _program_walked(rest, steps, index, standing, depth, line, made)
 
 
 #: The commands that take the names another one writes out, to open them: what stands before them on their
@@ -6689,20 +6713,20 @@ def _names_taken(steps: list, end: int) -> bool:
 
 
 def _program_walked(rest: list[str], steps: list, index: int, standing: Standing, depth: int,
-                    line: str, listings: bool, made: dict[str, list[str]]) -> list[tuple[Path, list[str]]]:
+                    line: str, made: dict[str, list[str]]) -> list[Walk]:
     """The folders a command reads every file under, its words taken from its program on: from each of the
     folders the call stands in (Standing.of_call), the one an option moves it to (`env -C DIR`) as well."""
     if not rest:
         return []
-    if standing.move(os.path.basename(rest[0]), rest[1:]):
+    if standing.move(base_name(rest[0]), rest[1:]):
         return []
     places = standing.of_call(steps[index][0], line)
-    if os.path.basename(rest[0]) in registry.names_with("walks", recursive_when="subcommand"):
+    if base_name(rest[0]) in registry.names_with("walks", recursive_when="subcommand"):
         words = steps[index][0]
         places = _git_runs_in(rest, standing.of_call(words[:len(words) - len(rest)], line) if words[:-len(rest)]
                               else [standing.here], line) or places
     return [read for place in places
-            for read in _program_walked_from(rest, steps, index, place, depth, line, listings, made)]
+            for read in _program_walked_from(rest, steps, index, place, depth, line, made)]
 
 
 def _git_runs_in(rest: list[str], standing_in: list[str], line: str) -> list[str]:
@@ -6737,25 +6761,25 @@ def _git_runs_in(rest: list[str], standing_in: list[str], line: str) -> list[str
 
 
 def _program_walked_from(rest: list[str], steps: list, index: int, cwd: str, depth: int,
-                         line: str, listings: bool, made: dict[str, list[str]]) -> list[tuple[Path, list[str]]]:
+                         line: str, made: dict[str, list[str]]) -> list[Walk]:
     """The folders a command reads every file under (_program_walked), its relative names taken from `cwd`."""
-    tool, args = os.path.basename(rest[0]), rest[1:]
+    tool, args = base_name(rest[0]), rest[1:]
     ended_by = steps[index][3]
-    found: list[tuple[Path, list[str]]] = []
+    found: list[Walk] = []
     if depth < NESTED:
         fed = tuple(fed_files(steps, index, cwd))
         reading = calls.read(Call(tuple(rest), cwd, fed))
         for source in (*reading.sources, *reading.startup):
             if SHELL_CODE.fullmatch(source.program):
-                found += recursive_reads(source.text, cwd, depth + 1, listings=listings)
+                found += _walks(source.text, cwd, depth + 1)
         if reading.on_disk is not None and SHELL_CODE.fullmatch(reading.on_disk.program):
             return found
     if SHELL_CODE.fullmatch(tool) and depth < NESTED:
         for code in code_options.first_code(tool, args):
-            found += recursive_reads(code, cwd, depth + 1, listings=listings)
+            found += _walks(code, cwd, depth + 1)
         return found
     given: list[str] | None = None      # the folders it reads every file under
-    written: list[str] | None = None    # the folders it writes out every name of (`listings`)
+    written: list[str] | None = None    # the folders it writes out every name of (Walk.names_only)
     pruned: list[str] = []              # what `find -prune` keeps out of those names
     linked: list[str] | None = None     # where links are looked for, when not every folder it walks
     through: list[Path] = []            # what the links it hands on by their own paths lead to
@@ -6821,17 +6845,18 @@ def _program_walked_from(rest: list[str], steps: list, index: int, cwd: str, dep
             else:
                 given = operands[:-1] if copies else operands
     walks = []
+    names_only = written is not None and not piped      # no branch above gives both `given` and `written`
     if given is not None and (given or tool not in registry.names_with("walks", reads_piped_names=True)):
         excluded = TrackedOnly(_excluded_dirs(args)) if tracked_only else _excluded_dirs(args)
         walks += [(name, excluded) for name in given or ["."]]
-    if written is not None and (listings or piped):
+    if written is not None:
         walks += [(name, pruned) for name in written or ["."]]
     for word, left_out in walks:
         for name in brace_expanded(word):
             for folder in [place for path in taken_paths(name, cwd) for place in made_walks.places(path, made)]:
                 # `os.path.isdir` takes a word too long to be a name for no folder, where `Path.is_dir` raises.
                 if os.path.isdir(folder):
-                    found.append((folder, left_out))
+                    found.append(Walk(folder, left_out, names_only))
     if walks and _follows_links(tool, args):
         # A link may reach a pruned folder under a path the prune does not spell: only names carry over.
         left_out = [entry for entry in walks[0][1] if not entry.startswith(PRUNED_PATH)]
@@ -6839,8 +6864,8 @@ def _program_walked_from(rest: list[str], steps: list, index: int, cwd: str, dep
             for name in brace_expanded(word):
                 for folder in [*taken_paths(name, cwd), *taken_past_looking(name, cwd)]:
                     if os.path.isdir(folder):
-                        found += [(real(each), left_out) for each in followed_links.targets(folder)]
-    return found + [(each, []) for each in through]
+                        found += [Walk(real(each), left_out, names_only) for each in followed_links.targets(folder)]
+    return found + [Walk(each, []) for each in through]
 
 
 # A path written from the home folder with a name after it, as code may spell it for `expanduser` or
@@ -8376,13 +8401,12 @@ def _send_places(command: str, cwd: str, depth: int, given: tuple[tuple[str, str
     new = new_repositories.NewRepositories(fresh, real, before)
     fresh_pushes: list[Path] = []
     handed_outputs: list = []      # what the code the line hands on sends to files (brought_steps)
+    places_in_words = tuple((name, value) for name, _, value in (word.partition("=") for word in words) if name in GIT_PLACES)
     # A shell script read from standard input (`bash < run.sh`): the words below drop redirections.
     for program, code, here in ran_scripts(command, cwd, fed_only=True, every_form=True) if depth < NESTED else []:
         if SHELL_CODE.fullmatch(program):
             sends, unreadable, skips, forces, calls_of_git, reaching = send_places(
-                code, here, depth + 1,
-                tuple((name, value) for name, _, value in (word.partition("=") for word in words)
-                      if name in GIT_PLACES), found_in)
+                code, here, depth + 1, places_in_words, found_in)
             for reason in reaching:
                 new.add_outside(reason)
             found += sends
