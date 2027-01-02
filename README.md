@@ -1761,8 +1761,7 @@ step earlier, before each tool call, from the same `areas.txt`:
   that changes the guard's clone, say to write the file in one call and run git in another). The variables that move
   where the guards read their settings and word lists (`AGENT_PLATFORM_ROOT`, `ANON_TRUTH_PATH`) are skips of a send
   too, where the line gives one another place than the one the hook reads, or takes it away (`unset`, `env -u`); a
-  value that says the place read now passes, and so does a line that sends nothing, or whose git all stays in
-  repositories it makes in folders of `mktemp -d` (a test with a platform of its own),
+  value that says the place read now passes, and so does a line that sends nothing,
   `git -c core.hooksPath=…`, a variable that swaps the git or the program it connects with
   (`PATH`, `GIT_SSH_COMMAND`, `GIT_SSH`, `GIT_SSH_VARIANT`, `GIT_EXEC_PATH`, `GIT_PROXY_COMMAND`, `GIT_SSL_NO_VERIFY`,
   `GIT_SSL_CAINFO`, `GIT_SSL_CAPATH`, and every `*_PROXY` and `*_proxy`) given to a `git push`, `fetch`, `pull`, `ls-remote`,

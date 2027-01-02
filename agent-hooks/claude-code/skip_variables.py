@@ -107,8 +107,7 @@ def spells_one(command: str) -> bool:
                 or TAKEN_AWAY.search(command))
 
 
-def is_place(name: str) -> bool:
-    """Whether the variable moves where the guards read their settings (PLACES)."""
+def _is_place(name: str) -> bool:
     return bool(re.fullmatch(PLACES, name))
 
 
@@ -135,13 +134,13 @@ def set_in(text: str) -> list[str]:
     exports one (NAMED) and those of PLACES it takes away (TAKEN_AWAY). A name of PLACES counts only where its place
     moves: not where it is given the place read now, read by code, or exported as it is."""
     names = [found.group(1) for found in ASSIGNED.finditer(text)
-             if not (is_place(found.group(1)) and _keeps_place(found, text))]
+             if not (_is_place(found.group(1)) and _keeps_place(found, text))]
     names += [found.group(1) for found in LANG_ENV.finditer(text)
-              if not is_place(found.group(1)) or WRITTEN_IN_CODE.match(text, found.end(1))]
+              if not _is_place(found.group(1)) or WRITTEN_IN_CODE.match(text, found.end(1))]
     for found in _named(text).finditer(text):
         if found.group(1) in ("declare", "typeset") and _PRINTS.search(found.group(0)):
             continue
-        if found.group(1) in ("export", "declare", "typeset") and is_place(found.group(2)):
+        if found.group(1) in ("export", "declare", "typeset") and _is_place(found.group(2)):
             continue
         names.append(found.group(2))
     names += [found.group(1) for found in TAKEN_AWAY.finditer(text) if found.group(1) in os.environ]

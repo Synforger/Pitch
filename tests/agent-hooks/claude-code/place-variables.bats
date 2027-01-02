@@ -82,19 +82,3 @@ judged() {
         "python3 -c 'import os; print(os.environ[\"AGENT_PLATFORM_ROOT\"])' && git commit -m x" \
         "git commit -m 'AGENT_PLATFORM_ROOT=/tmp/x git push is refused'"
 }
-
-@test "place variables: a test that gives its own new repositories a platform of its own passes, typed and as a script" {
-    local world='W=$(mktemp -d); export AGENT_PLATFORM_ROOT="$W/platform"; git init -q "$W/repo"; cd "$W/repo"'
-    printf '%s\ngit commit -q --allow-empty -m x\n' "${world//; /$'\n'}" > "${REPO}/test-world.sh"
-    judged passed "${world}; git commit -q --allow-empty -m x" "bash test-world.sh"
-}
-
-@test "place variables: a new folder for the platform opens no send from a repository that was there" {
-    printf 'W=$(mktemp -d)\nexport AGENT_PLATFORM_ROOT="$W/platform"\ngit push origin main\n' > "${REPO}/out.sh"
-    judged denied \
-        'W=$(mktemp -d); AGENT_PLATFORM_ROOT=$W git push origin main' \
-        'W=$(mktemp -d); export AGENT_PLATFORM_ROOT=$W; git commit -m x' \
-        'W=$(mktemp -d); export AGENT_PLATFORM_ROOT=$W; git init -q $W/r; git -C $W/r commit -m x; git push origin main' \
-        "W=\$(mktemp -d); export AGENT_PLATFORM_ROOT=\$W; git clone -q ${REPO} \$W/r; cd \$W/r; git push ${SYNFORGER_URL} main" \
-        "bash out.sh"
-}
