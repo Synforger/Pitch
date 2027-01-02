@@ -19,10 +19,11 @@ areas is asked of `line_holds`, which holds `_exempt` and `_outside` to the lett
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import os
 import unicodedata
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 #: The names of the lines of the areas that take places out of every area.
@@ -33,6 +34,34 @@ NAMES_KEPT = 4096
 #: Where macOS mounts the volume that holds what is written. Its folders stand at the root too (`/Users`,
 #: `/private`) by firmlinks, which `realpath` does not fold into one spelling as it does a link.
 DATA_VOLUME = "/System/Volumes/Data"
+
+
+#: Where each path from the root was found to lead, while `remembering`; None outside it.
+_real_paths: dict[str, str] | None = None
+
+
+@contextlib.contextmanager
+def remembering() -> Iterator[None]:
+    """Ask the file system once for where each path from the root leads while the block runs: for one judgement of a
+    call, which makes no link and moves nothing it judges, and asks of the same few paths over and over. A path that
+    is not from the root hangs on the folder the process stands in and is asked each time, as every path is outside
+    the block."""
+    global _real_paths
+    before, _real_paths = _real_paths, {}
+    try:
+        yield
+    finally:
+        _real_paths = before
+
+
+def real_path(path: str) -> str:
+    """os.path.realpath, asked once for a path from the root while `remembering`."""
+    if _real_paths is None or not path.startswith("/"):
+        return os.path.realpath(path)
+    found = _real_paths.get(path)
+    if found is None:
+        found = _real_paths[path] = os.path.realpath(path)
+    return found
 
 
 def composed(path: str | os.PathLike) -> Path:
@@ -101,7 +130,7 @@ def _from_root(real: str) -> str:
 def resolved(path: str | os.PathLike) -> Path:
     """The real path (links followed), spelled composed when the composed spelling reaches a file
     or folder too (a file system that tells the two spellings apart keeps the stored one)."""
-    real = _from_root(os.path.realpath(path))
+    real = _from_root(real_path(os.fspath(path)))
     nfc = unicodedata.normalize("NFC", real)
     if nfc == real or os.path.lexists(nfc) or not os.path.lexists(real):
         return Path(nfc)

@@ -23,7 +23,6 @@ import os
 import posixpath
 import re
 import shlex
-import tempfile
 from collections.abc import Callable, Iterator
 from typing import NamedTuple
 
@@ -690,6 +689,7 @@ class _Python:
         if name in ("os.environ.get", "os.getenv") and node.args and isinstance(node.args[0], ast.Constant):
             return [_variable(node.args[0].value) if str(node.args[0].value).isidentifier() else UNTOLD]
         if name in _FRESH_FOLDER:
+            import tempfile   # loaded where it is used: it brings shutil and the compressors with it
             return [posixpath.join(tempfile.gettempdir(), "made-by-the-code")]
         if name == "json.dumps" and node.args:
             return [self._dumped(node.args[0])]

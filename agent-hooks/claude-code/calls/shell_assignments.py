@@ -68,6 +68,8 @@ ARITHMETIC_UNSPELLED = later_pattern(rf"(?:\$\w+|\$\{{[^}}]*\}}|`[^`]*`)\s*(?:\[
 #: An expansion that assigns: `${name:=word}`, `${name=word}`, `${name[sub]:=word}`; `${!name:=word}` assigns to
 #: the variable `name` holds the name of.
 EXPANSION_TARGET = re.compile(rf"\$\{{(!?)({NAME.pattern})(?:\[[^\]]*\])?:?=")
+#: `${name:=value}`, `${name=value}`: the name and the value, which may itself use a variable.
+DEFAULT_SET = re.compile(rf"\$\{{({NAME.pattern}):?=((?:\$\{{[^{{}}]*\}}|[^{{}}])*)\}}")
 #: A word that assigns an element of an array (`name[sub]=value`, `name[sub]+=value`).
 ELEMENT_ASSIGNMENT = re.compile(rf"({NAME.pattern})\[(.*)\]\+?=.*", re.S)
 #: What may stand before a loop's variable or a coprocess's name: the words that begin a compound command.
@@ -393,6 +395,10 @@ BLOCKS_OPEN = frozenset({"case", "for", "if", "select", "until", "while"})
 BLOCKS_CLOSE = frozenset({"done", "esac", "fi"})
 #: A use of a variable in a word: `$name`, `${name}`, `${name[0]}`, `${name[@]}`.
 HELD_USE = re.compile(r"\$\{([A-Za-z_]\w*)(?:\[(\d+|[@*])\])?\}|\$([A-Za-z_]\w*)")
+#: A use of an element of an array, whatever its subscript: `${name[1]}`, `${name[$n]}`, `${name[@]}`.
+ELEMENT_USE = re.compile(r"\$\{([A-Za-z_]\w*)\[([^\]]*)\]\}")
+#: What ends a word of the lines `xargs` reads, a NUL or a tab spelled for printf included.
+WORD_ENDS = re.compile(r"\\[0t]|\s+")
 #: An array set to a list of words written out, as the line spells it.
 ARRAY_LITERAL = re.compile(r"(?<![\w$.-])([A-Za-z_]\w*)=\(([^()]*)\)")
 #: What stands in a value the line does not show.
@@ -493,6 +499,7 @@ class HeldValues:
         self.values: dict[str, str] = {}
         self.also: dict[str, tuple[str, ...]] = {}
         self.arrays: dict[str, list[str]] = {}
+        self.picked: dict[str, str] = {}    # the element each use of an array stands for in this round of each_value
         # a loop's variable: (what it held, what `$name` runs where it stands for the program), see runs_of
         self._runs: dict[str, tuple[tuple[str | None, ...], list[list[str]]]] = {}
         # a loop's variable: (what it held, each word of the loop as the one command line `$name` runs), see lines_of
@@ -737,7 +744,8 @@ class HeldValues:
 
     def each_value(self, texts: Sequence[str]) -> Iterator[None]:
         """Once with `values` as it is, and then once for each other value a name `texts` uses may hold, put in
-        `values` for that round: one name at a time."""
+        `values` for that round, and once for each element a use of an array whose number is not spelled may take,
+        put in `picked` (with_elements): one name at a time."""
         others = [(name, other) for name in self.also for other in self.also[name]
                   if any(re.search(rf"\$\{{?{name}(?!\w)", text) for text in texts)]
         yield
@@ -751,6 +759,38 @@ class HeldValues:
                     self.values.pop(name, None)
                 else:
                     self.values[name] = kept
+        uses = dict.fromkeys((found[0], found[1]) for text in texts for found in ELEMENT_USE.finditer(text)
+                             if not found[2].isdigit() and found[1] in self.arrays)
+        for use, name in uses:
+            for element in self.arrays[name][:opened_loops.MOST_WORDS]:
+                before, self.picked = self.picked, {**self.picked, use: element}
+                try:
+                    yield
+                finally:
+                    self.picked = before
+
+    def with_elements(self, word: str) -> str:
+        """`word` with each use of an array's element written out: the one picked for this round (each_value), else
+        the one its number names. Another stays as written."""
+        if "[" not in word:
+            return word
+
+        def element(found: re.Match) -> str:
+            if found[0] in self.picked:
+                return self.picked[found[0]]
+            elements = self.arrays.get(found[1], [])
+            return elements[int(found[2])] if found[2].isdigit() and int(found[2]) < len(elements) else found[0]
+        return ELEMENT_USE.sub(element, word)
+
+    def defaulted(self, at: int) -> None:
+        """Hold what a `${name:=value}` of the command `at` may give its name beside what it holds: where it held
+        something the expansion leaves it, so the word as it stands is read too."""
+        for word in self.commands[at][0]:
+            if isinstance(word, Word) and not word.expands:
+                continue
+            for name, value in DEFAULT_SET.findall(str(word)):
+                given = [each for _ in self.each_value([value]) for each in self.written_out(value.strip("\"'"))]
+                self._beside(name, list(dict.fromkeys(given)))
 
     def called(self, at: int, program: str) -> None:
         """A call of a function of the line sets what its body set."""
@@ -826,7 +866,7 @@ class HeldValues:
 
     def _used(self, found: re.Match, written: dict[str, str]) -> str:
         name, place = found[1] or found[3], found[2]
-        if name in self.arrays:
+        if name in self.arrays and not (place is None and name in written):    # a bare name that holds a value is that
             elements = self.arrays[name]
             if place in ("@", "*"):
                 return " ".join(elements)
@@ -849,9 +889,10 @@ class HeldValues:
         return [line for each in self.variants([for_shell(program, word) for word in bare])
                 for line in printed_lines(each)]
 
-    def input_of(self, at: int) -> list[str]:
+    def input_of(self, at: int, *, unspelled: bool = False) -> list[str]:
         """The lines the command `at` reads on its standard input, where the line spells them: from a here-string,
-        a heredoc, an `echo` or a `printf` piped or substituted into it, or into a loop or a group that holds it."""
+        a heredoc, an `echo` or a `printf` piped or substituted into it, or into a loop or a group that holds it. A
+        line that uses what the command line does not spell is left out, or with `unspelled` kept as written."""
         program = next(iter(_bare(self.commands[at][0])), "")       # which runs what it reads, where it is a shell
         holders = {at: [at]}
         for start, end in self._loops.items():
@@ -870,8 +911,22 @@ class HeldValues:
                 lines += here.splitlines() if here is not None else []
                 lines += self._printed(each, program) if ("<", "<(") in redirects else []
                 if lines:
-                    return [filled for line in lines for filled in self.written_out(for_shell(program, line))]
+                    return [filled for line in lines for filled in self.written_out(for_shell(program, line))
+                            or ([for_shell(program, line)] if unspelled else [])]
         return []
+
+    def fed_words(self, at: int) -> list[str]:
+        """The words an `xargs` of the command `at` may add to what it runs: of each line the command reads
+        (input_of), the line whole (`xargs -I{}`) and its words; and the words of an `echo` or a `printf` piped
+        straight in, each as written, a blank inside one kept."""
+        words: list[str] = []
+        if at and self.commands[at - 1][3] in PIPED_AFTER:
+            before = self.commands[at - 1][0]
+            if before and os.path.basename(before[0]) in ECHOES:
+                words += before[1:]
+        for line in self.input_of(at, unspelled=True):
+            words += [line.strip(), *WORD_ENDS.split(line)]
+        return [word for word in dict.fromkeys(words) if word and not word.startswith("-")]
 
     def _piped(self, at: int, program: str) -> list[str]:
         """The lines that reach a pipe from the command `at`: what it prints; what comes to it, where it passes its
@@ -884,8 +939,10 @@ class HeldValues:
         return [line for each in range(self.group_start(at), at + 1) for line in self._printed(each, program)]
 
     def group_start(self, at: int) -> int:
-        """Where the group that closes at the command `at` opens, else `at`."""
+        """Where the group or the loop that closes at the command `at` opens, else `at`."""
         words = self.commands[at][0]
+        if words[:1] == ["done"]:
+            return next((start for start, end in self._loops.items() if end == at), at)
         if words[:1] == ["}"]:
             return next((start for start, frames in self._opens.items()
                          if any(not function and end == at for function, end in frames)), at)
@@ -932,11 +989,9 @@ class HeldValues:
             return
         head = os.path.basename(bare[0])
         if ended_by == "(" and bare[-1].endswith("=") and NAME.fullmatch(name := bare[-1].rstrip("+=")):
-            listed = self._literals.get(name)
             self.writing(at, name)
             self.values.pop(name, None)
-            if listed and not bare[-1].endswith("+="):
-                self.arrays[name] = [filled for word in listed.pop(0) for filled in self.written_out(word)]
+            self.listed(at)
         elif head in LOOPS and len(bare) > 2 and bare[2] == "in":
             items: list[str] = []
             runs: list[list[str]] = []
@@ -978,6 +1033,17 @@ class HeldValues:
                     self.hold(at, name, [], maybe=False)
         else:
             self._assigned(at, bare)
+
+    def listed(self, at: int) -> None:
+        """Hold the elements of the array the command `at` opens (`name=(`), and nothing else: what `$name` reads as
+        stays."""
+        words, _, _, ended_by = self.commands[at]
+        bare = _bare(words)
+        if ended_by != "(" or not bare or not bare[-1].endswith("=") or bare[-1].endswith("+="):
+            return
+        name = bare[-1].rstrip("=")
+        if NAME.fullmatch(name) and (literal := self._literals.get(name)):
+            self.arrays[name] = [filled for word in literal.pop(0) for filled in self.written_out(word)]
 
     def _assigned(self, at: int, words: list[str]) -> None:
         declares = words[0] in DECLARING

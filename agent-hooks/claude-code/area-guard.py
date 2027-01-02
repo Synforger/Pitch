@@ -118,6 +118,7 @@ import contextlib
 import dataclasses
 import fnmatch
 import functools
+import gc
 import glob
 import importlib.util
 import io
@@ -138,6 +139,9 @@ from typing import NamedTuple, TypeVar
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "git-hooks" / "_internal"))
+from import_folders import keep_one_of_each_folder  # noqa: E402
+
+keep_one_of_each_folder()     # ahead of the parts below, each of which may put its folder in again
 import after_queue  # noqa: E402
 import after_settle  # noqa: E402
 import agent_tooling  # noqa: E402
@@ -181,7 +185,7 @@ import rewritten_remotes  # noqa: E402
 import settings_then_send  # noqa: E402
 import path_checks  # noqa: E402
 from calls import Call, shell_assignments  # noqa: E402
-from calls.function_calls import defined_names, with_calls_filled  # noqa: E402
+from calls.function_calls import defined_names, script_variants, with_calls_filled  # noqa: E402
 from calls import program_runs  # noqa: E402
 from calls.shell_assignments import HELD_USE, HeldValues, printed_lines  # noqa: E402
 from calls.substituted_scripts import with_scripts_piped  # noqa: E402
@@ -190,7 +194,7 @@ import refusal_hints  # noqa: E402
 import remote_runs  # noqa: E402
 import line_links  # noqa: E402
 import relative_links  # noqa: E402
-from path_forms import holds, holds_as_written, holds_below, line_holds, resolved  # noqa: E402
+from path_forms import holds, holds_as_written, holds_below, line_holds, remembering, resolved  # noqa: E402
 import boundary_keys  # noqa: E402
 import carried_text  # noqa: E402
 import container_commands  # noqa: E402
@@ -613,8 +617,12 @@ def run_code(command: str, found: Heredoc) -> str:
 
 #: From this length on, what stands before a clean place of a command is not read again for each heredoc.
 HEAD_CUT_FROM = 2000
-#: Of the line starts that may be clean, how many of the last are tried at a heredoc.
-HEAD_TRIES = 3
+#: How far the cut of a head is moved at a time, and how far on the places tried go after NEAR_TRIES that were not
+#: clean.
+HEAD_STEP = 1000
+NEAR_TRIES = 3
+#: How many places that are not clean are tried, since the last one that was, before a head is left as it is.
+HEAD_TRIES = 9
 #: Two heredocs on one line: where the second body lies is not told, so no head of such a command is left out.
 TWO_HEREDOCS = re.compile(r"<<(?!<)[^\n]*(?<!<)<<(?!<)")
 #: A word written behind a head to see that it starts a command of its own there.
@@ -624,13 +632,15 @@ HEAD_PROBE = "__GUARD_NEXT__"
 class ReadHead:
     """How much of a text that only grows leaves no reading open. What stands before `cut` changes nothing in how the
     rest is read, so a reader of the command at the end is handed the rest alone. `ansi` and `cuts` keep what of
-    that head decides which reader reads the whole first (_steps_as_split)."""
+    that head decides which reader reads the whole first (_steps_as_split). `reread_only` says that the head is read
+    only by the reader of shell_commands (reread_tokens), which then must be the one that reads the whole first."""
 
     def __init__(self) -> None:
         self.cut = 0
-        self.ansi = self.cuts = False
-        self._scanned = self._braces = self._failed = 0
-        self._even: list[int] = []      # the line starts past `cut` that stand in no `{` and go on from no line
+        self.ansi = self.cuts = self.reread_only = False
+        self._scanned = self._braces = self._failed = self._next = 0
+        # the line starts past `cut` that stand in no `{`, go on from no line and follow no line that opens a heredoc
+        self._even: list[int] = []
 
     def advance(self, text: str) -> None:
         """Move `cut` as far into `text`, which the text of the last call begins, as is surely clean."""
@@ -638,35 +648,45 @@ class ReadHead:
             line = text[self._scanned:end]
             self._braces += line.count("{") - line.count("}")
             self._scanned = end + 1
-            if not self._braces and not line.endswith("\\"):
+            if not self._braces and not line.endswith("\\") and "<<" not in line:
                 self._even.append(end + 1)
-        # a head the readers keep failing on is left whole, so that they read it no more than a few times
-        for place in reversed(self._even[-HEAD_TRIES:] if self._failed < HEAD_TRIES else []):
-            head = text[self.cut:place]
-            if open_context(head) != "":
+        for place in self._even:
+            if self._failed >= HEAD_TRIES:
+                break
+            if place < max(self._next, self.cut + HEAD_STEP):
                 continue
-            if leaves_nothing_open(head):
-                self.cut = place
-                self.ansi = self.ansi or ANSI_C_OPENING in head
-                self.cuts = self.cuts or cuts_a_string(head)
-                self._even = [each for each in self._even if each > place]
-                return
-            self._failed += 1
+            if self._take(text[self.cut:place]):
+                self.cut, self._failed = place, 0
+            else:
+                self._failed += 1
+                # the same head fails again, so no later call tries this place
+                self._next = place + (1 if self._failed % NEAR_TRIES else HEAD_STEP)
+        self._even = [each for each in self._even if each > self.cut]
+
+    def _take(self, head: str) -> bool:
+        """Whether `head`, the part past `cut` up to a line start, is clean; what it tells of the whole is kept."""
+        # a mark the text itself spells is found ahead of the real one by a reader of the whole
+        if OPENING_MARK in head or open_context(head) != "" or not leaves_nothing_open(reread_tokens, head):
+            return False
+        ansi, cuts = self.ansi or ANSI_C_OPENING in head, self.cuts or cuts_a_string(head)
+        if self.reread_only or not leaves_nothing_open(line_tokens, head):
+            if not (ansi or cuts):      # shlex reads such a line first, and would have to read its head too
+                return False
+            self.reread_only = True
+        self.ansi, self.cuts = ansi, cuts
+        return True
 
 
-def leaves_nothing_open(head: str) -> bool:
+def leaves_nothing_open(reader: Callable[[str], Iterable[str]], head: str) -> bool:
     """Whether `head`, which ends at a line break with no quote, substitution or comment open (open_context), is read
-    whole by both readers and leaves nothing for what follows: a word behind it is a command of that word alone (no
-    operator of the head takes it, or the line break ahead of it), with no `case` and no list of an array open."""
-    for reader in (line_tokens, reread_tokens):
-        labels = CaseLabels()
-        try:
-            steps = list(steps_of(reader(head + HEAD_PROBE), labels))
-        except ValueError:
-            return False
-        if steps[-1] != ([HEAD_PROBE], [], None, "") or labels.open or list_left_open(steps):
-            return False
-    return True
+    by `reader` and leaves nothing for what follows: a word behind it is a command of that word alone (no operator of
+    the head takes it, or the line break ahead of it), with no `case` and no list of an array open."""
+    labels = CaseLabels()
+    try:
+        steps = list(steps_of(reader(head + HEAD_PROBE), labels))
+    except ValueError:
+        return False
+    return steps[-1] == ([HEAD_PROBE], [], None, "") and not labels.open and not list_left_open(steps)
 
 
 def marked_past(head: ReadHead, line: str) -> list[str] | None:
@@ -675,13 +695,28 @@ def marked_past(head: ReadHead, line: str) -> list[str] | None:
     rest = line[head.cut:]
     # the head may not reach the mark: a word that runs a substituted `cat` can stand lines before its heredoc
     if head.cut and head.cut < len(line) - len(OPENING_MARK) - 1 and "<(" not in rest:
-        # a `<( … )` may be quoted into its word, and a copy of the line written behind it, as the whole line decides
-        broken = with_line_breaks(escaped_dollars.as_split(rest))
-        if with_substitutions_held(broken) == broken:
-            words = _marked_words(rest, head.ansi or ANSI_C_OPENING in rest or cuts_a_string_past(head.cuts, rest))
+        as_the_shell = head.ansi or ANSI_C_OPENING in rest or cuts_a_string_past(head.cuts, rest)
+        if (as_the_shell and reread_reads(rest)) if head.reread_only else unchanged_by_holding(rest):
+            words = _marked_words(rest, as_the_shell)
             if words is not None:
                 return list(words)
     return marked_command(line)
+
+
+def reread_reads(line: str) -> bool:
+    """Whether reread_tokens reads `line`: where it does not, the other reader reads the whole or nothing does."""
+    try:
+        reread_tokens(line)
+    except ValueError:
+        return False
+    return True
+
+
+def unchanged_by_holding(line: str) -> bool:
+    """Whether line_tokens reads `line` as it is: a `<( … )` may be quoted into its word, and a copy of the line
+    written behind it, as the whole line decides."""
+    broken = with_line_breaks(escaped_dollars.as_split(line))
+    return with_substitutions_held(broken) == broken
 
 
 def heredoc_places(command: str) -> Iterator[tuple[re.Match, int, int, int, str, int, ReadHead]]:
@@ -1741,12 +1776,14 @@ def in_run_order(command: str) -> str:
     readers here, which take quoted text as one word: what it writes, sends and switches off. A new
     folder spelled with its links followed is read as the folder (plain_mktemp), a shell handed
     `<( ... )` as its script is followed by the pipe that runs the same code (calls.substituted_scripts),
-    and a call of a function the judged command line defines is followed by its body with the call's
-    words (calls.function_calls)."""
+    and a call of a function the judged command line defines, or a file it sources, is followed by its
+    body with the call's words (calls.function_calls)."""
     judged = calls.line.current()
     names = None if judged is None else defined_names(judged.command)
     plain = plain_mktemp(command)
-    ordered = with_calls_filled(with_scripts_piped(with_inner_first(plain)), names)
+    sourced = () if judged is None else tuple(
+        text for name in SOURCED_FILE.findall(plain) if (text := text_of(name, judged.here)) is not None)
+    ordered = with_calls_filled(with_scripts_piped(with_inner_first(plain)), names, sourced)
     if len(ordered) > len(plain):
         WRITTEN_FROM[ordered] = plain
     return ordered
@@ -1828,10 +1865,8 @@ def line_tokens(line: str) -> tuple[str, ...]:
     judged = calls.line.current()
     read = with_substitutions_held(with_read_files_held(with_line_breaks(escaped_dollars.as_split(line)),
                                                         None if judged is None else judged.command))
-    lexer = shlex.shlex(read, posix=True, punctuation_chars=True)
-    lexer.whitespace_split = True
-    lexer.commenters = ""      # with_line_breaks left the comments out: a `#` inside a word (`$#`) is no comment
-    return tuple(lexer)
+    # with_line_breaks left the comments out: a `#` inside a word (`$#`) is no comment
+    return tuple(shell_lines.split_punctuated(read))
 
 
 # A word that, with the `(` after it, opens the list an array is set to (`F=(a b)`, `F+=(c)`).
@@ -4232,6 +4267,7 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
     def filled(word: str) -> str:
         """The word with the variables this command line set to a literal written out, and TMPDIR, where the
         command only reads it (only_reads_tmpdir), as the environment holds it (as fresh_folder reads it)."""
+        word = held.with_elements(word)
         word = VARIABLE.sub(lambda m: values.get(m.group(1) or m.group(2), m.group(0)), word)
         if follow:      # a default of a name the line holds is that value
             word = held_environment.READ.sub(lambda m: values.get(m.group(1), m.group(0)) if m.group(1) else m.group(0), word)
@@ -4248,6 +4284,17 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
         if not reads_tmpdir:
             return word
         return TMPDIR_READ.sub(lambda m: os.environ.get("TMPDIR") or m.group(1) or m.group(0), word)
+
+    def moved_links(sources: list[str], destination: str, stood: str) -> list[tuple[str, str]]:
+        """(where it lies now, what it leads to) of each link among the moved `sources`, on disk or made by the line."""
+        into = from_folder(destination, stood)
+        moved: list[tuple[str, str]] = []
+        for source in sources:
+            old = from_folder(source, stood)
+            place = os.path.join(into, os.path.basename(source.rstrip("/"))) if links.is_folder(into) else into
+            led = links.led(old) or ([os.path.realpath(old)] if os.path.islink(old) else [])
+            moved += [(place, target) for target in led if not UNKNOWN.search(place + target)]
+        return moved
 
     lines_read: set[tuple[str, str, bool, Input]] = set()
 
@@ -4399,8 +4446,7 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
         return [code, *environment_paths.written_out(
             code, {name: values for name, values in held_for(held, ahead).items() if name not in asked})]
 
-    def one(words: list[str], stdin: str | None, fed: list[str], piped: list[str] | None = None,
-            at: int = 0) -> bool:
+    def one(words: list[str], stdin: str | None, fed: list[str], at: int, *, fed_to: bool = False) -> bool:
         """Read one command: True where it set variables or moved, which is read once."""
         set_words = words
         while set_words[:1] == ["{"]:       # `{ D=/a/b; }` sets D in the shell that runs what follows
@@ -4451,8 +4497,8 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
         given = {name: filled(value) for name, equals, value in
                  (word.partition("=") for word in ahead if ASSIGNMENT.match(word))}
         handed_code = functools.partial(run_given, given)
-        if piped and any(os.path.basename(word) == "xargs" for word in ahead):
-            words = [*words, *piped]        # xargs adds the words it reads to the command
+        if fed_to and any(os.path.basename(word) == "xargs" for word in ahead):
+            words = [*words, *held.fed_words(at)]       # xargs adds the words it reads to the command
         if words[:1] == ["eval"]:       # `eval "$S"` runs what the line set S to
             lines = list(dict.fromkeys([*lines, " ".join(filled(for_zsh_within(word)) for word in words[1:])]))
         elif words[:1] == ["trap"]:     # its action, where the line holds every value it spells (`$tmp` unknown: not read)
@@ -4461,7 +4507,7 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
         for code in lines:
             handed_code("bash", code, standing.here)
         for inner in nested:
-            one(inner, None, [], at=at)
+            one(inner, None, [], at)
         if not words:
             return False
         tool = os.path.basename(words[0])
@@ -4497,6 +4543,7 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                 if tool in registry.names_with("moves", operand="all_but_last"):
                     removed.extend((p, here) for p in sources)
                     folder_orders.extend((p, here, ABOVE_HOME) for p in sources)
+                    made_links.extend(moved_links(sources, destination, here))
                 if tool in LINK_NAMES:
                     order = (destination, here, RECORDS if destination.endswith("/") else ABOVE_HOME)
                 else:
@@ -4638,12 +4685,14 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
         for _ in held.each_value(texts):    # once, and again for each other value a name it uses may hold
             written.extend((filled(target), folder) for operator, target in redirects if ">" in operator
                            for folder in dict.fromkeys((standing.here, *standing.stayed)))
-            if one(words, stdin, files,
-                   echoed(commands[index - 1]) if index else [], index):
+            if one(words, stdin, files, index, fed_to=True):
                 own = True
                 break
         if not own:
             held.read(index)        # the variable of a `for`, the names `read` takes
+        else:
+            held.listed(index)      # `a=(` is taken for an assignment: its elements are held here
+        held.defaulted(index)
         if rest:
             held.called(index, rest[0])
         for operator, _ in redirects:
@@ -4706,16 +4755,6 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
             elif lost and not os.path.isabs(left) and name not in ("-", "/dev/null"):
                 reached.unread.append((os.path.join(lost[0], left), True))
     return distinct(spelled(written) + found[0]), distinct(spelled(removed) + found[1]), distinct(ordered + found[2])
-
-
-def echoed(previous: tuple) -> list[str]:
-    """The words a command piped into the next one writes out, when it is an `echo` or a `printf` of
-    words the line spells (`previous` is a step as stepped_commands gives it): what an `xargs` after
-    the pipe hands on as words."""
-    words, _, _, ended_by = previous
-    if ended_by not in ("|", "|&") or not words or os.path.basename(words[0]) not in ECHOES:
-        return []
-    return [word for word in words[1:] if not word.startswith("-")]
 
 
 def code_command_lines(program: str, code: str) -> list[str]:
@@ -5599,7 +5638,7 @@ def script_argument_orders(command: str, cwd: str, transcript: str | None, marks
         if not any(guarded(word, here, not own, only_read) for word in calls.arguments.candidates(words)):
             continue
         if SHELL_CODE.fullmatch(source.program):
-            texts, unreadable = calls.arguments.shell_variants(source)
+            texts, unreadable = script_variants(source)
             wrote = took = False
             for text in texts:
                 written, removed, folders = named_with_folders(text, here, deployed_code=deployed_code,
@@ -12289,6 +12328,26 @@ def sends_apart(command: str, cwd: str) -> bool:
 JUDGED: list[dict] = []
 
 
+#: How many objects are made between two looks of the garbage collector while a call is judged: at Python's 2000 it
+#: looked some 80 times on a long line. What is left in a cycle is still taken back, fifty times more seldom.
+COLLECT_EVERY = 100_000
+
+
+def sparing_the_collector(judge: Callable[[], int]) -> Callable[[], int]:
+    """`judge`, with the garbage collector looking seldom while it runs (COLLECT_EVERY), and with what it made set
+    aside from the collector as it returns. The process ends after one judgement, and Python looks through every
+    object once more as it ends: tens of milliseconds after a long line, for nothing, as files are closed and what is
+    printed is written out without that look."""
+    @functools.wraps(judge)
+    def sparing() -> int:
+        gc.set_threshold(COLLECT_EVERY)
+        try:
+            return judge()
+        finally:
+            gc.freeze()
+    return sparing
+
+
 def noting_start(judge: Callable[[], int]) -> Callable[[], int]:
     """`judge`, with the start of the call it judged kept as it returns (settings_watch.started): the call runs from
     then on. A refused call runs nothing and its record is taken away with the old ones."""
@@ -12334,11 +12393,13 @@ def judged_again_too(variable: str, asks: Callable[[], bool]) -> Callable[[Calla
 
 def forgetting_answers(judge: Callable[[], int]) -> Callable[[], int]:
     """`judge`, with what it kept of its askings (ANSWERS) dropped as it returns: the call it judged may change
-    them, as one that makes a repository does."""
+    them, as one that makes a repository does. A judgement of a call also asks once where a path leads
+    (path_forms.remembering); a command of the guard's own (`ask`, the children) asks each time."""
     @functools.wraps(judge)
     def forgetting() -> int:
         try:
-            return judge()
+            with contextlib.nullcontext() if len(sys.argv) > 1 else remembering():
+                return judge()
         finally:
             ANSWERS.clear()
     return forgetting
@@ -12356,6 +12417,7 @@ def refusing_unjudged(judge: Callable[[], int]) -> Callable[[], int]:
     return refusing
 
 
+@sparing_the_collector
 @noting_start
 @judged_again_too(cdpath.OFF, cdpath.took)
 @judged_again_too(escaped_dollars.AGAIN, escaped_dollars.found)
