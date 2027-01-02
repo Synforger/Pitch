@@ -8218,6 +8218,8 @@ def git_past_nothing(words: list[str]) -> list[str] | None:
 
 #: The variables that tell git which repository and work tree it uses, whatever folder it stands in.
 GIT_PLACES = ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR")
+#: What may stand inside a name as code spells it, and is gone once a shell has read it.
+UNQUOTING = re.compile(r"""\\\n|[\\'"]""")
 
 
 def repository_at(git_dir: Path) -> Path:
@@ -8331,6 +8333,19 @@ def cd_finds_no_folder(written: str, target: str, here: str, command: str) -> bo
     return not os.path.isdir(real(os.path.expanduser(target), here)) and not line_makes(written, command)
 
 
+def given_that_counts(code: str, given: tuple[tuple[str, str], ...]) -> tuple[tuple[str, str], ...]:
+    """Of the variables `given` to shell code, those its reading may hang on: git's places, those that make a shell
+    read a file first, and each whose name stands in the code, or in the value of one of these, once the quotes and
+    the joined lines that may cut it are out. A script run ten times beside other variables is then read once."""
+    texts = [code, UNQUOTING.sub("", code)]
+    kept: set[str] = set()
+    while found := {name for name, _ in given if name not in kept
+                    and (name in GIT_PLACES or name in STARTUP_FILES or any(name in text for text in texts))}:
+        kept |= found
+        texts = [value for name, value in given if name in found]
+    return tuple(each for each in given if each[0] in kept)
+
+
 @functools.lru_cache(maxsize=None)
 def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, str], ...] = (),
                 found_in: str | None = None,
@@ -8339,6 +8354,8 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
         tuple[tuple[tuple[Path, ...], str, tuple[str, ...], tuple[str, ...]], ...], tuple[str, ...]]:
     """_send_places, and, where a `cd` of the command may leave the shell where it stood, a second reading added
     behind it in which it does."""
+    if given and (told := given_that_counts(command, given)) != given:
+        return send_places(command, cwd, depth, told, found_in, before)
     first, doubted = _send_places(command, cwd, depth, given, found_in, before, False)
     if not doubted:
         return first
