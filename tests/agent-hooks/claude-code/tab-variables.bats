@@ -80,6 +80,68 @@ judged() {
         "bash outer.sh"
 }
 
+@test "tab variables: a name cut by quotes or held in a variable is the name" {
+    judged denied \
+        "export PWA_\"SID\"=${OTHER}; tabs deck mine" \
+        "n=PWA_SID; export \$n=${OTHER}; tabs deck mine" \
+        "kv=PWA_SID=${OTHER}; export \"\$kv\"; tabs deck mine" \
+        "n=PWA_SID; unset \$n; tabs deck mine"
+    judged passed \
+        "export PWA_\"SID\"; tabs deck mine" \
+        "n=PWA_SID; export \$n=${OWN}; tabs deck mine"
+}
+
+# py <code> — a command that hands Python the code.
+py() { printf "python3 -c 'import os,subprocess; %s'" "$1"; }
+
+@test "tab variables: Python that puts another id into the environment it hands on, or into a copy of it" {
+    local run='subprocess.run(["tabs","deck"], env=e)' line='os.system("tabs deck mine")'
+    judged denied \
+        "$(py "e=dict(os.environ); e[\"PWA_SID\"]=\"${OTHER}\"; ${run}")" \
+        "$(py "e=os.environ.copy(); e[\"PWA_SID\"]=\"${OTHER}\"; ${run}")" \
+        "$(py "os.environ.update(PWA_SID=\"${OTHER}\"); ${line}")" \
+        "$(py "os.environ.update({\"PWA_SID\": \"${OTHER}\"}); ${line}")" \
+        "$(py "e=dict(os.environ, PWA_SID=\"${OTHER}\"); ${run}")" \
+        "$(py "e=os.environ | {\"PWA_SID\": \"${OTHER}\"}; ${run}")" \
+        "$(py "e=os.environ.copy(); e.pop(\"PWA_SID\"); ${run}")" \
+        "$(py "e=os.environ.copy(); del e[\"PWA_SID\"]; ${run}")" \
+        "$(py "k=\"PWA_SID\"; e=os.environ.copy(); e[k]=\"${OTHER}\"; ${run}")" \
+        "$(py "e=os.environ.copy(); e[\"PWA_SID\"]=os.environ[\"ELSEWHERE\"]; ${run}")"
+}
+
+@test "tab variables: the same shapes of Python that change no id of a tabs run pass" {
+    local run='subprocess.run(["tabs","deck"], env=e)' line='os.system("tabs deck mine")'
+    judged passed \
+        "$(py "e=dict(os.environ); e[\"PWA_SID\"]=os.environ[\"PWA_SID\"]; ${run}")" \
+        "$(py "e=os.environ.copy(); e[\"PWA_SID\"]=\"${OWN}\"; ${run}")" \
+        "$(py "e=os.environ.copy(); e[\"OTHER\"]=\"x\"; ${run}")" \
+        "$(py "os.environ.update(OTHER=\"x\"); ${line}")" \
+        "$(py "e=os.environ.copy(); x=e.get(\"PWA_SID\"); ${run}")" \
+        "$(py "env={**os.environ, \"PWA_SID\": \"${OTHER}\"}; subprocess.run([\"pytest\"], env=env)")" \
+        "$(py "os.environ.update(PWA_SID=\"${OTHER}\"); os.system(\"pytest\")")"
+}
+
+@test "tab variables: the client's tabs.py run by its path, as a module or through a link is tabs" {
+    mkdir -p "${REPO}/backend/cli" "${REPO}/bin"
+    : > "${REPO}/backend/cli/tabs.py"
+    : > "${REPO}/bin/tabs"
+    ln -s tabs "${REPO}/bin/t2"
+    judged denied \
+        "PWA_SID=${OTHER} python3 ${REPO}/backend/cli/tabs.py deck mine" \
+        "PWA_SID=${OTHER} backend/cli/tabs.py deck mine" \
+        "export PWA_SID=${OTHER}; python3 backend/cli/tabs.py deck mine" \
+        "PWA_SID=${OTHER} python3 -m backend.cli.tabs deck mine" \
+        "PWA_SID=${OTHER} uv run backend/cli/tabs.py deck mine" \
+        "PWA_SID=${OTHER} sh bin/tabs deck mine" \
+        "PWA_SID=${OTHER} bin/t2 deck mine" \
+        "P=backend/cli/tabs.py; PWA_SID=${OTHER} python3 \$P deck mine"
+    judged passed \
+        "python3 backend/cli/tabs.py deck mine" \
+        "PWA_SID=${OWN} python3 backend/cli/tabs.py deck mine" \
+        "PWA_SID=${OTHER} cat backend/cli/tabs.py" \
+        "PWA_SID=${OTHER} python3 -m pytest tests/"
+}
+
 @test "tab variables: taking the id away, and changing the parent's id or the child mark, are refused" {
     judged denied \
         "unset PWA_SID; tabs deck mine" \
