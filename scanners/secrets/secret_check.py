@@ -20,6 +20,7 @@ import gitleaks_run  # noqa: E402
 import integer_constants  # noqa: E402
 import printable_runs  # noqa: E402
 import secret_allow  # noqa: E402
+import shown_folders  # noqa: E402
 import stored_names  # noqa: E402
 
 CannotScan = gitleaks_run.CannotScan
@@ -76,7 +77,7 @@ def findings(parts: list[Part], *, binaries_as_runs: bool = False) -> list[Findi
 def _shown(part: Part, binaries_as_runs: bool) -> bytes:
     """What of the part the scanner is shown: what only reads as a key is blanked, byte for byte."""
     data = printable_runs.shown(part.data) if binaries_as_runs else part.data
-    for reads_as_no_key in (emptied_members, empty_assignments, dated_names, integer_constants):
+    for reads_as_no_key in (emptied_members, empty_assignments, dated_names, integer_constants, shown_folders):
         data = reads_as_no_key.blanked(data)
     return stored_names.blanked(data, part.path)
 

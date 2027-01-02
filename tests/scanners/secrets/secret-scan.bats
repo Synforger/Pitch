@@ -310,6 +310,36 @@ feature_names() {
     for n in 1 2 3 4 5 6 7; do [[ "${output}" == *"${n}.json:1:"* ]] || { echo "not told: ${n}"; return 1; }; done
 }
 
+# called_in <folder> <what stands behind it> — a line of a log that shows the folder of a call. The ids and the values are
+# put in as the test runs: written out, these lines are what gitleaks takes for keys.
+called_in() { printf '07:44:15 INFO hooks: event=Stop cwd=%s%s\n' "$1" "$2"; }
+
+@test "secret-scan: an id behind an arrow is no key for the name of the folder ahead of it" {
+    local id=774f6a1b3add
+    called_in /work/1800-others-test-keys " -> pwa_sid=ses_${id}" > 1.log
+    called_in /work/access-tokens " -> session_id=${id}0f1e" > 2.log
+    called_in "/仕事/some-keys" " -> id=ses_${id}" > 3.log
+    { cat 1.log 2.log; called_in /work/keys " -> sid=ses_${id}"; } > 4.log
+    run python3 "${SCAN}" 1.log 2.log 3.log 4.log
+    [ "$status" -eq 0 ] || { echo "told: ${output}"; return 1; }
+    [ -z "${output}" ]
+}
+
+@test "secret-scan: a key behind, beside or in the name of a folder ahead of an arrow is told" {
+    local plain n id=774f6a1b3add
+    plain="$(python3 -c 'import random, string; print("".join(random.Random(4).sample(string.ascii_letters + string.digits, 40)))')"
+    called_in /work/test-keys " -> ${plain}" > 1.log                          # no name of its own
+    called_in /work/test-keys " value=${plain}" > 2.log                       # no arrow: how a vault is given a key
+    called_in /work/test-keys " -> secret_id=${plain}" > 3.log                # told by its own name
+    called_in /work/test-keys " -> sid=ses_${id} token=${plain}" > 4.log      # behind the id
+    called_in "/work/${FAKE_KEY}" " -> sid=ses_${id}" > 5.log                 # the folder is a key
+    printf 'API_KEY -> sid=%s\n' "${plain}" > 6.log                           # no folder
+    printf 'api_key=%s cwd=/work/test-keys -> sid=ses_%s\n' "${plain}" "${id}" > 7.log
+    run python3 "${SCAN}" 1.log 2.log 3.log 4.log 5.log 6.log 7.log
+    [ "$status" -eq 1 ]
+    for n in 1 2 3 4 5 6 7; do [[ "${output}" == *"${n}.log:1:"* ]] || { echo "not told: ${n}"; return 1; }; done
+}
+
 # stored <field> <value> — one field of a JSON object. The hash is put in as the test runs: written out, these lines are
 # what gitleaks takes for keys.
 stored() { printf '{"%s": "%s", "met": true}\n' "$1" "$2"; }
