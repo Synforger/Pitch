@@ -18,6 +18,7 @@ import math
 import os
 import re
 import unicodedata
+from collections import Counter
 from typing import NamedTuple
 from urllib.parse import urlsplit
 
@@ -239,6 +240,13 @@ _HEAD = r"(?:\$[A-Za-z_]\w*|\$\{[A-Za-z_]\w*\})?"
 LITERAL_ASSIGNMENT = re.compile(
     r"(?:^|(?<=[;&|(\n]))[ \t]*(?:(?:export|local|readonly)[ \t]+)?([A-Za-z_]\w*)="
     rf"('[^'\n]*'|\"{_HEAD}[^\"$`\\\n]*\"|{_HEAD}[^\s;&|<>()$`\"'\\]*)(?=[ \t]*(?:[;&|)\n]|$))")
+# A name as a line writes it with `=` or `+=`, the commands that give the names they take a value, where one command of
+# a line ends, the word after `-v`, and a word.
+WRITTEN_AT = re.compile(r"(?<![\w$.-])(\w+)\+?=")
+TAKES_NAMES = re.compile(r"\b(?:read|for|select|unset|getopts|mapfile|readarray)\b")
+COMMAND_END = re.compile(r"[\n;&|]")
+NAMED_AFTER_V = re.compile(r"-v\s+(\w+)")
+WHOLE_WORD = re.compile(r"\w+")
 
 
 def known_values(command: str) -> dict[str, str]:
@@ -289,13 +297,24 @@ def _given(command: str) -> dict[str, str]:
 
 def _set_at(command: str, name: str) -> int:
     """How many places of the line write `name=` or `name+=`."""
-    return len(re.findall(rf"(?<![\w$.-]){name}\+?=", command))
+    return _names_written(command)[0][name]
 
 
 def _rebound(command: str, name: str) -> bool:
     """Whether the line gives `name` a value by a command that takes names (`read`, a loop, `-v`)."""
-    return bool(re.search(rf"\b(?:read|for|select|unset|getopts|mapfile|readarray)\b[^\n;&|]*\b{name}\b|-v\s+{name}\b",
-                          command))
+    return name in _names_written(command)[1]
+
+
+@functools.lru_cache(maxsize=None)
+def _names_written(command: str) -> tuple[Counter[str], frozenset[str]]:
+    """How many places of the line write each name with `=` or `+=`, and the names a command that takes names may
+    give a value: the words after it up to the end of its command, and the word after `-v`. Found in one pass for a
+    line, which is asked of one name after another."""
+    taken = set(NAMED_AFTER_V.findall(command))
+    for part in COMMAND_END.split(command):
+        if found := TAKES_NAMES.search(part):
+            taken.update(WHOLE_WORD.findall(part, found.end()))
+    return Counter(WRITTEN_AT.findall(command)), frozenset(taken)
 
 
 def expansion_end(word: str, at: int) -> int | None:
