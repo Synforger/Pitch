@@ -80,6 +80,9 @@ behind_many() {
 
 @test "run values: the one word a call hands on is read with every runner, those read before too" {
     behind_many 5 'apply(go, WORD)'
+}
+
+@test "run values: ... and so it is with more runners than a call of few pairs has" {
     behind_many 40 'apply(go, WORD)'
 }
 
@@ -102,4 +105,75 @@ for name in ("first", "last"):
     assert {f"{name}{n}" for n in range(COUNT)} <= words, words
 PY
     read_by "${BATS_TEST_TMPDIR}/each.py"
+}
+
+@test "run values: what a name holds reaches a runner by every way the code hands it on" {
+    cat > "${BATS_TEST_TMPDIR}/ways.py" <<'PY'
+import code_git
+
+LINE = '["git", "push", "--no-verify"]'
+RUN_ALL = "    list(map(subprocess.run, cmds))\n"
+WORK = f"cmds = [{LINE}]\ndef work(cmds):\n{RUN_ALL}"
+WAYS = {
+    "put in by a helper under its own name": f"def put(out):\n    out.append({LINE})\ndef fill(made):\n    put(made)\n"
+                                             f"cmds = []\nfill(cmds)\nlist(map(subprocess.run, cmds))\n",
+    "given back": f"def build():\n    made = [{LINE}]\n    return made\nlist(map(subprocess.run, build()))\n",
+    "given back beside another": f"def build():\n    made = [{LINE}]\n    return made, 0\ncmds, count = build()\n"
+                                 "list(map(subprocess.run, cmds))\n",
+    "given one by one": f"def build():\n    for cmd in [{LINE}]:\n        yield cmd\nlist(map(subprocess.run, build()))\n",
+    "the values of a dict": f"for cmds in {{'a': [{LINE}]}}.values():\n    list(map(subprocess.run, cmds))\n",
+    "the rest of a call": f"def go(*cmds):\n{RUN_ALL}go({LINE})\n",
+    "a word by keyword alone": f"def go(*, cmds):\n{RUN_ALL}go(cmds=[{LINE}])\n",
+    "a call spread over its places": f"def go(run, cmds):\n    list(map(run, cmds))\ngo(*(subprocess.run, [{LINE}]))\n",
+    "a thread": f"import threading\n{WORK}threading.Thread(target=work, args=(cmds,)).start()\n",
+    "a pool": f"{WORK}pool.submit(work, cmds)\n",
+    "a def of the code that calls it": f"{WORK}def spawn(run, *words):\n    run(*words)\nspawn(work, cmds)\n",
+    "a lambda handed to a def": f"def spawn(go, words):\n    go(words)\n"
+                                f"spawn(lambda cmds: list(map(subprocess.run, cmds)), [{LINE}])\n",
+    "a table of defs": f"{WORK}how = {{'a': work}}\nhow['a'](cmds)\n",
+    "a def that wraps it": f"{WORK}def wrap(run):\n    def inner(cmds):\n        return run(cmds)\n    return inner\n"
+                           "wrap(work)(cmds)\n",
+    "a partial called later": f"import functools\n{WORK}go = functools.partial(work)\ngo(cmds)\n",
+    "an object that keeps it": f"{WORK}class Keeps:\n    def __init__(self, run):\n        self.run = run\n"
+                               "    def go(self, cmds):\n        self.run(cmds)\nKeeps(work).go(cmds)\n",
+    "a def got by its name": f"{WORK}globals()['work'](cmds)\n",
+    "a method got by its name": f"class Runs:\n    def work(self, cmds):\n    {RUN_ALL}cmds = [{LINE}]\n"
+                                "getattr(Runs(), 'work')(cmds)\n",
+    "twelve defs in a row": f"{WORK}" + "".join(f"def go{n}(cmds):\n    {f'go{n - 1}' if n else 'work'}(cmds)\n"
+                                               for n in range(12)) + f"go11([{LINE}])\n",
+    "global": f"def choose():\n    global run\n    run = subprocess.run\ndef go():\n    list(map(run, [{LINE}]))\n",
+    "nonlocal": "def outer():\n    run = None\n    def choose():\n        nonlocal run\n        run = subprocess.run\n"
+                f"    choose()\n    list(map(run, [{LINE}]))\n",
+    "the body of a class": f"run = subprocess.run\nclass Runs:\n    run = run\n    out = list(map(run, [{LINE}]))\n",
+}
+missed = [way for way, code in WAYS.items()
+          if "git push --no-verify" not in [run.line for run in code_git.python_runs(f"import subprocess\n{code}", None)]]
+assert not missed, missed
+PY
+    read_by "${BATS_TEST_TMPDIR}/ways.py"
+}
+
+@test "run values: what another function gives a name so spelled is not read for a runner's word" {
+    cat > "${BATS_TEST_TMPDIR}/apart.py" <<'PY'
+import code_git
+from code_writes import python
+
+CODE = """import subprocess
+REFUSED = ["git push --no-verify"]
+def told():
+    words = REFUSED
+    for word in words:
+        print(word)
+def each(words, run):
+    return [run(word) for word in words]
+def go(words):
+    return each(words, lambda word: subprocess.run(["python3", "tool.py", word]))
+go(["a", "b"])
+"""
+assert "python3 tool.py a" in [run.line for run in code_git.python_runs(CODE, None)]
+assert python.git_skip(CODE) is None, python.git_skip(CODE)
+together = CODE.replace('go(["a", "b"])', 'go(REFUSED)')
+assert python.git_skip(together)
+PY
+    read_by "${BATS_TEST_TMPDIR}/apart.py"
 }

@@ -1937,7 +1937,10 @@ step earlier, before each tool call, from the same `areas.txt`:
   the whole program (`os.environ[…]`, `os.putenv`). A command run through a value is one too, for both
   readings (`agent-hooks/claude-code/calls/run_values.py`): a runner handed to a call (`map`, `submit`, a thread, a helper),
   built into a `partial`, kept in a dict, a name or an attribute, or got by `getattr`; the words a method
-  is handed or keeps in `self` are read with it. Words the code does not write out refuse nothing there. Another language's code is not read for the
+  is handed or keeps in `self` are read with it. A name is followed as the variable Python finds
+  (`agent-hooks/claude-code/calls/name_scopes.py`), through what its function is handed, gives back or has put into it
+  by another; what another function gives a name so spelled is read for it only where the function is kept (in a
+  table, under another name), since who calls it is not told then. Words the code does not write out refuse nothing there. Another language's code is not read for the
   commands it runs (but `awk`'s, above): code that names git together with `--no-verify`, `core.hooksPath`,
   `GIT_CONFIG_…` or `HUSKY` is held as it stands, and so is code that names git together with another guard
   key (`guard.scope`, …) anywhere but in a `git config` that only reads it, written as one string
