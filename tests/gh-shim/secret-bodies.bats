@@ -41,3 +41,17 @@ setup() {
     stopped_for_key
     [ ! -f "${REACHED}" ]
 }
+
+# mktemp ignores TMPDIR on macOS, so a stand-in ahead of it says where the wrapper's files are made.
+@test "pr-create: the title and body it scanned are not left in a temporary file" {
+    mkdir -p "${BATS_TEST_TMPDIR}/temp"
+    printf '#!/usr/bin/env bash\nexec "%s" "$@" "%s/XXXXXX"\n' "$(command -v mktemp)" "${BATS_TEST_TMPDIR}/temp" \
+        > "${SHIM}/mktemp"
+    chmod +x "${SHIM}/mktemp"
+    printf 'body MARKER-IN-BODY\n' > "${BATS_TEST_TMPDIR}/plain.md"
+    run bash "${GUARD_ROOT}/scripts/pr-create.sh" --title MARKER-IN-TITLE --body-file "${BATS_TEST_TMPDIR}/plain.md"
+    [ "$status" -eq 0 ]
+    [ -f "${REACHED}" ]
+    run grep -r MARKER "${BATS_TEST_TMPDIR}/temp"
+    [ "$status" -eq 1 ] || { echo "left: ${output}"; return 1; }
+}

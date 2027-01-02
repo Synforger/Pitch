@@ -574,3 +574,50 @@ design_write() {
     bash_call "curl -s 'https://api.example.com/search?q=${CLIENT_TEXT// /+}'"
     passed
 }
+
+# --- the base an Artifact's source paths resolve against ---------------------------------
+
+# built [text] — a folder `build` under the one the call is typed in, its app.js holding the text.
+built() {
+    mkdir -p "${H}/repos/tool/build"
+    printf '%s\n' "${1:-${CLIENT_TEXT}}" > "${H}/repos/tool/build/app.js"
+    printf 'a page\n' > "${H}/repos/tool/page.html"
+}
+
+@test "outgoing: a file an Artifact publishes from its root is scanned, however it is named" {
+    built
+    local input
+    for input in '{files: {"main.js": "app.js"}, root: "build"}' '{files: ["app.js"], root: "build"}' \
+            '{files: {"main.js": {from: "app.js"}}, root: "build"}' '{files: {"app.js": {contentType: "text/javascript"}}, root: "build"}' \
+            '{files: {"main.js": "app.js"}, root: $r}' '{file_path: "app.js", root: "build"}'; do
+        call Artifact "$(jq -n --arg r "${H}/repos/tool/build" --arg p "${H}/repos/tool/page.html" \
+            "{file_path: \$p} + ${input}")"
+        denied || { echo "passed: ${input}"; return 1; }
+    done
+}
+
+@test "outgoing: an Artifact's root adds no refusal for what it does not publish from there" {
+    built
+    printf 'nothing private\n' > "${H}/repos/tool/build/clean.js"
+    call Artifact "$(jq -n --arg p "${H}/repos/tool/page.html" \
+        '{file_path: $p, root: "build", files: {"app.js": "clean.js", "other.js": null}}')"
+    passed
+    printf 'nothing private\n' > "${H}/repos/tool/build/app.js"
+    call Artifact "$(jq -n --arg p "${H}/repos/tool/page.html" '{file_path: $p, root: "build", files: ["app.js"]}')"
+    passed
+}
+
+# --- a text that opens as a path does -------------------------------------------------------
+
+@test "outgoing: a line that opens with a slash and names nothing is text, and is scanned" {
+    send mcp__claude_ai_Slack__slack_send_message "/ ${CLIENT_TEXT}"
+    denied
+}
+
+@test "outgoing: a path in an argument that names a place is not taken for text" {
+    send mcp__claude_ai_Slack__slack_send_message "/ words of my own"
+    passed
+    mkdir -p "${H}/${SENTINEL}-notes"
+    call mcp__acme__drive_upload_file "$(jq -n --arg p "${H}/${SENTINEL}-notes/out.png" '{output_path: $p, text: "ok"}')"
+    passed
+}
