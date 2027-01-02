@@ -295,3 +295,13 @@ answer() { bash_call "$1"; if [[ "${output}" == *'"deny"'* ]]; then echo deny; e
         "for f in a.md b.md; do echo \$f; done | xargs rm -f" "${say}; say a.md | xargs rm -f" \
         "${say}; say a.md | xargs -I{} cp x.txt {}" "{ echo a.md; } | xargs -I{} cp x.txt {}"
 }
+
+@test "script places: a path a default expansion assigns is what is written through it" {
+    local call="f \"\$a\" \"\$b\"" body='f() { cp x.txt "$1"; : "${a:=$2}"; : "${b:=$3}"; }'
+    script top.sh ": \"\${a:=${KEPT}}\"" 'cp x.txt "$a"'
+    script chain.sh "${body}" "${call} ${KEPT}" "${call} ${KEPT}" "${call} ${KEPT}"
+    script top-ok.sh ': "${a:=note.md}"' 'cp x.txt "$a"'
+    script chain-ok.sh "${body}" "${call} note.md" "${call} note.md" "${call} note.md"
+    refused_all "bash top.sh" "bash chain.sh"
+    passed_all "bash top-ok.sh" "bash chain-ok.sh"
+}

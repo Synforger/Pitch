@@ -68,6 +68,8 @@ ARITHMETIC_UNSPELLED = later_pattern(rf"(?:\$\w+|\$\{{[^}}]*\}}|`[^`]*`)\s*(?:\[
 #: An expansion that assigns: `${name:=word}`, `${name=word}`, `${name[sub]:=word}`; `${!name:=word}` assigns to
 #: the variable `name` holds the name of.
 EXPANSION_TARGET = re.compile(rf"\$\{{(!?)({NAME.pattern})(?:\[[^\]]*\])?:?=")
+#: `${name:=value}`, `${name=value}`: the name and the value, which may itself use a variable.
+DEFAULT_SET = re.compile(rf"\$\{{({NAME.pattern}):?=((?:\$\{{[^{{}}]*\}}|[^{{}}])*)\}}")
 #: A word that assigns an element of an array (`name[sub]=value`, `name[sub]+=value`).
 ELEMENT_ASSIGNMENT = re.compile(rf"({NAME.pattern})\[(.*)\]\+?=.*", re.S)
 #: What may stand before a loop's variable or a coprocess's name: the words that begin a compound command.
@@ -753,6 +755,15 @@ class HeldValues:
                     self.values.pop(name, None)
                 else:
                     self.values[name] = kept
+    def defaulted(self, at: int) -> None:
+        """Hold what a `${name:=value}` of the command `at` may give its name beside what it holds: where it held
+        something the expansion leaves it, so the word as it stands is read too."""
+        for word in self.commands[at][0]:
+            if isinstance(word, Word) and not word.expands:
+                continue
+            for name, value in DEFAULT_SET.findall(str(word)):
+                given = [each for _ in self.each_value([value]) for each in self.written_out(value.strip("\"'"))]
+                self._beside(name, list(dict.fromkeys(given)))
 
     def called(self, at: int, program: str) -> None:
         """A call of a function of the line sets what its body set."""

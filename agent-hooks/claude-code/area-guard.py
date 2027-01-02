@@ -4644,6 +4644,7 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                 break
         if not own:
             held.read(index)        # the variable of a `for`, the names `read` takes
+        held.defaulted(index)
         if rest:
             held.called(index, rest[0])
         for operator, _ in redirects:

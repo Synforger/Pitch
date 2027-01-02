@@ -1834,7 +1834,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   where the link leads, for what is written or removed and for the words a file of code is handed,
   here as for the areas (`line_links.py`); what is done to the link itself (`rm zz`, `mv zz yy`)
   is not. A link that Python code makes, and a `git` pointed through a link (`git -C zz …`), are
-  not followed. The marks are held in the files of code the line runs too (a file
+  not followed. A `${name:=word}` expansion gives its name that word beside what it holds, for the commands after it;
+  the word the expansion itself stands in (`cp x "${d:=…}"`) is not read with it. Nor is a value `printf -v` takes from
+  a name another `printf -v` wrote. The marks are held in the files of code the line runs too (a file
   of Python that removes or writes one; reading or naming one passes), but for the guard's own deployed programs.
   `rsync --delete` into a folder and `git clean` of one (its paths, else the folder it stands in or `-C` leads to,
   with `-f`, `-i` or `-c clean.requireForce=false`) take files the line does not name, so a folder above the marks is
@@ -1994,7 +1996,8 @@ step earlier, before each tool call, from the same `areas.txt`:
   runs (`$(…)`, what `find` pipes on) is not filled.
   Not filled: a function of a file sourced by a name written with a variable, or from another folder than the
   one the command stands in, and the calls past the 200th body of one command. A script's function that takes no
-  word is read where it is called only when that is its one call. The same call repeated with only `;` and line breaks around it
+  word is read where it is called only when that is its one call. The same call repeated with only `;` and line breaks
+  around it, of a body that only prints and sets, is read once. The same call repeated with only `;` and line breaks around it
   is read twice and no more (once where its body only prints and sets), unless a run of its body may leave something else than the run before. What a script's or a sourced file's
   function sets is read as set behind `&&`, with the old value too. Where a script changes folder past its first
   function, it is read as it stands as well, so a `cd` a function is handed adds a folder and takes none away; the
