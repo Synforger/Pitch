@@ -85,7 +85,7 @@ class Configs:
         written = self._resolve(target, folder)
         # a relative name written from a folder only known as the line runs may be any config of that name
         adrift = SUBSTITUTED.search(folder) is not None or "$" in folder
-        if not self._own(written) and not (adrift and target in {file.name for file in self._files}):
+        if not self._own(written) and not (adrift and target.casefold() in {file.name.casefold() for file in self._files}):
             return None
         if carried_by(output) is None:
             return None

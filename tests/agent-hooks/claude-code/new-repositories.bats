@@ -385,7 +385,9 @@ every_form() {
     every_one denied \
         "${MADE}"'; cp ~/moved.cfg "$T/GITCONFIG"; '"${send}" \
         "${MADE}"'; cat ~/moved.cfg > "$T/r/.GIT/config"; '"${send}" \
-        "${MADE}"'; cp ~/moved.cfg "$T/R/.git/config"; '"${send}"
+        "${MADE}"'; cp ~/moved.cfg "$T/R/.git/config"; '"${send}" \
+        "${MADE}"'; cd "$NOPE"; cat ~/moved.cfg > GITCONFIG; '"${send}" \
+        "${MADE}"'; (cd "$NOPE" && cat ~/moved.cfg > GITCONFIG); '"${send}"
     every_one passed \
         "${MADE}"'; cp ~/plain.cfg "$T/GITCONFIG"; '"${send}" \
         "${MADE}"'; cp ~/moved.cfg "$T/r/NOTES.cfg"; '"${send}"
