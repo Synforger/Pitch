@@ -34,8 +34,10 @@ MAX_DEPTH = 8
 #: it is handed: a long file that hands its own functions round has millions of pairs. The most a file of the standard
 #: library has is 506. Past it each runner and each word is read once (_EachOnce).
 MOST_RUNS = 2000
-#: How many pairs of one call are all read past that too.
-FEW_PAIRS = 4
+#: The calls every pair of which is read past that too: those of few pairs, and those that hand on one word, by itself
+#: or in a list (the list and its word are two), which makes no more runs than there are runners.
+FEW_PAIRS = 16
+FEW_WORDS = 2
 #: A function the code writes: one whose body may call a runner with what it is handed.
 Function = ast.Lambda | ast.FunctionDef | ast.AsyncFunctionDef
 #: The forms of code a runner is looked for in, and those what a container holds is.
@@ -113,7 +115,8 @@ def _runs_through(values: _Values, read: Callable[[ast.Call], bool],
 
 
 class _EachOnce:
-    """The pairs that hold each runner and each word of a code once, and every pair of a call that has few."""
+    """The pairs that hold each runner and each word of a code once, and every pair of a call that has few. A runner
+    read once is not read again with the words of another call that has many."""
 
     def __init__(self, tree: ast.Module) -> None:
         self._around = {call: function for function in walked_of(tree, ast.FunctionDef, ast.AsyncFunctionDef)
@@ -121,7 +124,7 @@ class _EachOnce:
         self._seen: set[Hashable] = set()
 
     def __call__(self, call: ast.Call, runners: list[Held], words: list[ast.expr]) -> Iterator[Pair]:
-        if len(runners) * len(words) <= FEW_PAIRS:
+        if len(words) <= FEW_WORDS or len(runners) * len(words) <= FEW_PAIRS:
             yield from itertools.product(runners, words)
             return
         first = runners[0]
