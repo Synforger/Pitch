@@ -49,8 +49,8 @@ ESCAPED_DOLLAR = re.compile(r"(?<!\\)(?:\\\\)*\\\$")
 QUOTED_EACH = re.compile(r'"\$(?:@|\{@\})"')
 #: A word that needs no quoting wherever it stands in a command line.
 PLAIN_WORD = re.compile(r"[\w@%+=:,./~-]+")
-#: `shift` or `shift 2` standing alone on a line.
-SHIFT_LINE = re.compile(r"\s*shift(?:\s+(\d+))?\s*;?\s*")
+#: `shift` or `shift 2` standing at the head of a line, alone or ahead of a `;`.
+SHIFT_LEADS = re.compile(r"\s*shift(?:[ \t]+(\d+))?[ \t]*(?:;|$)")
 #: `for f in <list>; do` and `for f; do` (a loop over the arguments themselves).
 FOR_LOOP = re.compile(r"\bfor\s+(?P<variable>\w+)(?:\s+in\s+(?P<list>[^;\n]*?))?\s*(?:;|\n)\s*do\b")
 #: What takes a shell script's words where they cannot be read from the text.
@@ -691,14 +691,31 @@ def _set_from_own_place(code: str, written: str) -> tuple[str, bool]:
     return "".join(lines), set_again
 
 
+def _shift_runs(ahead: str, count: int, left: list[str]) -> bool:
+    """Whether a `shift` ahead of a `;` surely runs: enough words are left, and the text ahead of it ends no line in
+    a joining operator, holds no heredoc and leaves no string open."""
+    if count > len(left) or "<<" in ahead or re.search(r"(?:\\|&&|\|)\s*\Z", ahead):
+        return False
+    try:
+        shlex.split(ahead)
+    except ValueError:
+        return False
+    return True
+
+
 def _without_shifts(code: str, words: list[str], keep_escaped: bool) -> tuple[str, bool]:
     """(the script with each `shift` at its top level applied to what follows it, and whether one sits
     inside a block). The words of each stretch are written out here; the rest of the text is not touched."""
     depth, left, out, inside = 0, list(words), [], False
+    before = ""
     for line in code.splitlines():
-        shift = SHIFT_LINE.fullmatch(line)
-        if shift and depth == 0:
+        shifted, ahead, before = False, before, before + line + "\n"
+        while depth == 0 and (shift := SHIFT_LEADS.match(line)):
+            if line[shift.end():].strip() and not _shift_runs(ahead, int(shift.group(1) or 1), left):
+                break
             left = left[int(shift.group(1) or 1):]
+            line, shifted = line[shift.end():], True
+        if shifted and not line.strip():
             continue
         inside = inside or bool(re.search(r"\bshift\b", line))
         out.append(_filled(line, left, keep_escaped))

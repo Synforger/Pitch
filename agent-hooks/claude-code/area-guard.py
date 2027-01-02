@@ -185,7 +185,7 @@ import rewritten_remotes  # noqa: E402
 import settings_then_send  # noqa: E402
 import path_checks  # noqa: E402
 from calls import Call, shell_assignments  # noqa: E402
-from calls.function_calls import defined_names, with_calls_filled  # noqa: E402
+from calls.function_calls import defined_names, script_variants, with_calls_filled  # noqa: E402
 from calls import program_runs  # noqa: E402
 from calls.shell_assignments import HELD_USE, HeldValues, printed_lines  # noqa: E402
 from calls.substituted_scripts import with_scripts_piped  # noqa: E402
@@ -1745,12 +1745,14 @@ def in_run_order(command: str) -> str:
     readers here, which take quoted text as one word: what it writes, sends and switches off. A new
     folder spelled with its links followed is read as the folder (plain_mktemp), a shell handed
     `<( ... )` as its script is followed by the pipe that runs the same code (calls.substituted_scripts),
-    and a call of a function the judged command line defines is followed by its body with the call's
-    words (calls.function_calls)."""
+    and a call of a function the judged command line defines, or a file it sources, is followed by its
+    body with the call's words (calls.function_calls)."""
     judged = calls.line.current()
     names = None if judged is None else defined_names(judged.command)
     plain = plain_mktemp(command)
-    ordered = with_calls_filled(with_scripts_piped(with_inner_first(plain)), names)
+    sourced = () if judged is None else tuple(
+        text for name in SOURCED_FILE.findall(plain) if (text := text_of(name, judged.here)) is not None)
+    ordered = with_calls_filled(with_scripts_piped(with_inner_first(plain)), names, sourced)
     if len(ordered) > len(plain):
         WRITTEN_FROM[ordered] = plain
     return ordered
@@ -4234,6 +4236,7 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
     def filled(word: str) -> str:
         """The word with the variables this command line set to a literal written out, and TMPDIR, where the
         command only reads it (only_reads_tmpdir), as the environment holds it (as fresh_folder reads it)."""
+        word = held.with_elements(word)
         word = VARIABLE.sub(lambda m: values.get(m.group(1) or m.group(2), m.group(0)), word)
         if follow:      # a default of a name the line holds is that value
             word = held_environment.READ.sub(lambda m: values.get(m.group(1), m.group(0)) if m.group(1) else m.group(0), word)
@@ -4250,6 +4253,17 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
         if not reads_tmpdir:
             return word
         return TMPDIR_READ.sub(lambda m: os.environ.get("TMPDIR") or m.group(1) or m.group(0), word)
+
+    def moved_links(sources: list[str], destination: str, stood: str) -> list[tuple[str, str]]:
+        """(where it lies now, what it leads to) of each link among the moved `sources`, on disk or made by the line."""
+        into = from_folder(destination, stood)
+        moved: list[tuple[str, str]] = []
+        for source in sources:
+            old = from_folder(source, stood)
+            place = os.path.join(into, os.path.basename(source.rstrip("/"))) if links.is_folder(into) else into
+            led = links.led(old) or ([os.path.realpath(old)] if os.path.islink(old) else [])
+            moved += [(place, target) for target in led if not UNKNOWN.search(place + target)]
+        return moved
 
     lines_read: set[tuple[str, str, bool, Input]] = set()
 
@@ -4401,8 +4415,7 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
         return [code, *environment_paths.written_out(
             code, {name: values for name, values in held_for(held, ahead).items() if name not in asked})]
 
-    def one(words: list[str], stdin: str | None, fed: list[str], piped: list[str] | None = None,
-            at: int = 0) -> bool:
+    def one(words: list[str], stdin: str | None, fed: list[str], at: int, *, fed_to: bool = False) -> bool:
         """Read one command: True where it set variables or moved, which is read once."""
         set_words = words
         while set_words[:1] == ["{"]:       # `{ D=/a/b; }` sets D in the shell that runs what follows
@@ -4453,8 +4466,8 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
         given = {name: filled(value) for name, equals, value in
                  (word.partition("=") for word in ahead if ASSIGNMENT.match(word))}
         handed_code = functools.partial(run_given, given)
-        if piped and any(os.path.basename(word) == "xargs" for word in ahead):
-            words = [*words, *piped]        # xargs adds the words it reads to the command
+        if fed_to and any(os.path.basename(word) == "xargs" for word in ahead):
+            words = [*words, *held.fed_words(at)]       # xargs adds the words it reads to the command
         if words[:1] == ["eval"]:       # `eval "$S"` runs what the line set S to
             lines = list(dict.fromkeys([*lines, " ".join(filled(for_zsh_within(word)) for word in words[1:])]))
         elif words[:1] == ["trap"]:     # its action, where the line holds every value it spells (`$tmp` unknown: not read)
@@ -4463,7 +4476,7 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
         for code in lines:
             handed_code("bash", code, standing.here)
         for inner in nested:
-            one(inner, None, [], at=at)
+            one(inner, None, [], at)
         if not words:
             return False
         tool = os.path.basename(words[0])
@@ -4499,6 +4512,7 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                 if tool in registry.names_with("moves", operand="all_but_last"):
                     removed.extend((p, here) for p in sources)
                     folder_orders.extend((p, here, ABOVE_HOME) for p in sources)
+                    made_links.extend(moved_links(sources, destination, here))
                 if tool in LINK_NAMES:
                     order = (destination, here, RECORDS if destination.endswith("/") else ABOVE_HOME)
                 else:
@@ -4640,12 +4654,14 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
         for _ in held.each_value(texts):    # once, and again for each other value a name it uses may hold
             written.extend((filled(target), folder) for operator, target in redirects if ">" in operator
                            for folder in dict.fromkeys((standing.here, *standing.stayed)))
-            if one(words, stdin, files,
-                   echoed(commands[index - 1]) if index else [], index):
+            if one(words, stdin, files, index, fed_to=True):
                 own = True
                 break
         if not own:
             held.read(index)        # the variable of a `for`, the names `read` takes
+        else:
+            held.listed(index)      # `a=(` is taken for an assignment: its elements are held here
+        held.defaulted(index)
         if rest:
             held.called(index, rest[0])
         for operator, _ in redirects:
@@ -4708,16 +4724,6 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
             elif lost and not os.path.isabs(left) and name not in ("-", "/dev/null"):
                 reached.unread.append((os.path.join(lost[0], left), True))
     return distinct(spelled(written) + found[0]), distinct(spelled(removed) + found[1]), distinct(ordered + found[2])
-
-
-def echoed(previous: tuple) -> list[str]:
-    """The words a command piped into the next one writes out, when it is an `echo` or a `printf` of
-    words the line spells (`previous` is a step as stepped_commands gives it): what an `xargs` after
-    the pipe hands on as words."""
-    words, _, _, ended_by = previous
-    if ended_by not in ("|", "|&") or not words or os.path.basename(words[0]) not in ECHOES:
-        return []
-    return [word for word in words[1:] if not word.startswith("-")]
 
 
 def code_command_lines(program: str, code: str) -> list[str]:
@@ -5601,7 +5607,7 @@ def script_argument_orders(command: str, cwd: str, transcript: str | None, marks
         if not any(guarded(word, here, not own, only_read) for word in calls.arguments.candidates(words)):
             continue
         if SHELL_CODE.fullmatch(source.program):
-            texts, unreadable = calls.arguments.shell_variants(source)
+            texts, unreadable = script_variants(source)
             wrote = took = False
             for text in texts:
                 written, removed, folders = named_with_folders(text, here, deployed_code=deployed_code,
