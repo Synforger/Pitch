@@ -4006,6 +4006,15 @@ root: everyone writes below those, so only the files right in them are read, bes
 A walk that goes through macOS's data volume (`/System/Volumes/Data`) comes to a folder that stands at the root too
 once, spelled from the root, as it is spelled where it is left out and where boundaries are drawn.
 
+A place the guard named can be home itself, or a folder that holds it (`cp f ~/` names home): all below it is
+then walked, and that says nothing of where the call wrote. The change time of thousands of files under home can move
+at once with nothing written to them, so such a walk passes over a file whose attributes alone moved: its
+modification time, its birth time and the modification time of its folder are all from before the call
+(`attributes_alone.py`). Looked at as before are a file that came with a folder moved there, one right in home, one
+right in a folder the command names by its whole path, a link, and whatever a narrower place, git or its own path
+leads to. What such a walk no longer sees is a file further down that was written over in place and given its older
+modification time back, with no name put into its folder or taken from it.
+
 It also looks at the folders the command line spells a path of (as a script's argument, in the list of a loop,
 inside a string) that are another boundary's to the session as it was before the call: 4 at
 most, listed for 0.03 s before the call and walked for 0.03 s after it (`GUARD_HAND_NAMED_LIMIT_S`), a repository
